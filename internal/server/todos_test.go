@@ -67,14 +67,40 @@ func TestTodosAPIAndAutoClose(t *testing.T) {
 		t.Errorf("GET /me open_todos = %v, want 1", me["open_todos"])
 	}
 
-	// Cross-workspace GET /api/me/todos returns both active TODOs with workspace_name.
+	// Cross-workspace GET /api/me/todos defaults to assignee=me, supports assignee=all (with mine flag), and rejects invalid values.
 	if status, _ := getAs(t, ts.URL+"/api/me/todos", ""); status != http.StatusUnauthorized {
 		t.Errorf("unauthenticated /api/me/todos = %d, want 401", status)
 	}
-	status, myTodos := callList(t, ts.URL+"/api/me/todos", alexAcctTok)
-	if status != http.StatusOK || len(myTodos) != 2 {
-		t.Fatalf("GET /api/me/todos = %d %v, want 2", status, myTodos)
+	if status, _ := getAs(t, ts.URL+"/api/me/todos?assignee=bob", alexAcctTok); status != http.StatusBadRequest {
+		t.Errorf("GET /api/me/todos?assignee=bob = %d, want 400", status)
 	}
+	_, bobTodo := call(t, "POST", api1+"/todos", alexTok1, `{"title":"Bob reviews DNS","assignee":"Bob"}`)
+	wsPrivate, _, _ := st.CreateWorkspaceFor(ctx, bobUser.ID, "Private", "", "")
+	_, bobPrivTok, _, _, _ := st.JoinAsUser(ctx, wsPrivate.ID, bobUser.ID, "Bob", "🐙")
+	call(t, "POST", ts.URL+"/api/workspaces/"+wsPrivate.ID+"/todos", bobPrivTok, `{"title":"Private task","assignee":"Bob"}`)
+
+	status, myTodos := callList(t, ts.URL+"/api/me/todos", alexAcctTok)
+	if status != http.StatusOK || len(myTodos) != 2 || myTodos[0]["mine"] != true || myTodos[1]["mine"] != true {
+		t.Fatalf("GET /api/me/todos = %d %v, want 2 mine=true", status, myTodos)
+	}
+	status, allMyWsTodos := callList(t, ts.URL+"/api/me/todos?assignee=all", alexAcctTok)
+	if status != http.StatusOK || len(allMyWsTodos) != 3 {
+		t.Fatalf("GET /api/me/todos?assignee=all = %d %v, want 3 (Alex's 2 + Bob's 1 in shared ws)", status, allMyWsTodos)
+	}
+	foundBob := false
+	for _, entry := range allMyWsTodos {
+		if entry["id"] == bobTodo["id"] {
+			foundBob = true
+			if entry["mine"] != false {
+				t.Errorf("Bob's entry in assignee=all has mine=%v, want false", entry["mine"])
+			}
+		}
+	}
+	if !foundBob {
+		t.Errorf("Bob's shared-workspace TODO missing from assignee=all: %v", allMyWsTodos)
+	}
+	// Clean up Bob's TODO so subsequent workspace-level assertions stay untouched.
+	call(t, "DELETE", api1+"/todos/"+strconv.Itoa(int(bobTodo["id"].(float64))), alexTok1, "")
 
 	// Snooze 1d hides from active & open_todos & /api/me/todos?status=active, then reappears after 24h.
 	status, snoozed := call(t, "POST", api2+"/todos/"+td2ID+"/snooze", alexTok2, `{"duration":"1d"}`)
@@ -183,5 +209,31 @@ func TestTodosAPIAndAutoClose(t *testing.T) {
 	}
 	if status, got := call(t, "GET", api1+"/todos/"+td4ID, alexTok1, ""); status != http.StatusOK || got["status"] != "done" || got["done_note"] != "Auto-closed: item #"+it2Num+" closed" {
 		t.Errorf("todo after linked item close = %d %v", status, got)
+	}
+
+	// Structured decision TODO via HTTP API.
+	status, dec := call(t, "POST", api1+"/todos", wrenTok, `{
+		"title":"Pick region",
+		"assignee":"Alex",
+		"allow_other":true,
+		"options":[
+			{"id":"us","label":"US Central","recommended":true},
+			{"id":"eu","label":"EU West","description":"Lower latency in Europe"}
+		]
+	}`)
+	if status != http.StatusCreated || dec["allow_other"] != true || len(dec["options"].([]any)) != 2 {
+		t.Fatalf("POST decision todo = %d %v", status, dec)
+	}
+	decID := strconv.Itoa(int(dec["id"].(float64)))
+	if status, _ := call(t, "POST", api1+"/todos/"+decID+"/done", alexTok1, `{}`); status != http.StatusBadRequest {
+		t.Errorf("done decision todo without choice_id = %d, want 400", status)
+	}
+	status, resolved := call(t, "POST", api1+"/todos/"+decID+"/done", alexTok1, `{"choice_id":"eu","note":"GDPR"}`)
+	if status != http.StatusOK {
+		t.Fatalf("done decision todo with choice_id = %d %v", status, resolved)
+	}
+	gotDec, _ := resolved["decision"].(map[string]any)
+	if gotDec["choice_id"] != "eu" || gotDec["label"] != "EU West" {
+		t.Errorf("decision payload = %v", resolved)
 	}
 }

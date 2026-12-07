@@ -62,11 +62,39 @@ func TestTodosCLI(t *testing.T) {
 	out2 := e.ok(human2, "todo", "add", "Rotate DB password", "--to", "Alex")
 	id2 := regexp.MustCompile(`TODO #(\d+)`).FindStringSubmatch(out2)[1]
 
-	// Cross-workspace `unison todo ls --all-workspaces` shows both!
+	// Cross-workspace `unison todo ls --all-workspaces` shows Alex's TODOs; `--all` includes teammates'.
+	blairDir := t.TempDir()
+	invRaw := e.ok(human1, "invite", "link", "--json")
+	var inv struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(invRaw), &inv); err != nil {
+		t.Fatal(err)
+	}
+	e.login("Blair", "blair@example.com")
+	e.ok(blairDir, "join", e.url+"/w/"+ws1.ID, "--name", "Blair", "--emoji", "🧪", "--account", "--invite", inv.Token)
+	blairOut := e.ok(agent, "todo", "add", "Blair smoke check", "--to", "Blair")
+	blairID := regexp.MustCompile(`TODO #(\d+)`).FindStringSubmatch(blairOut)[1]
+	e.login("Alex", "alex@example.com")
+
 	allOut := e.ok(human1, "todo", "ls", "--all-workspaces")
-	if !strings.Contains(allOut, "Frontend") || !strings.Contains(allOut, "Approve OAuth app") || !strings.Contains(allOut, "Backend") || !strings.Contains(allOut, "Rotate DB password") {
+	if !strings.Contains(allOut, "Frontend") || !strings.Contains(allOut, "Approve OAuth app") || !strings.Contains(allOut, "Backend") || !strings.Contains(allOut, "Rotate DB password") || strings.Contains(allOut, "Blair smoke check") {
 		t.Errorf("todo ls --all-workspaces =\n%s", allOut)
 	}
+	everyoneOut := e.ok(human1, "todo", "ls", "--all-workspaces", "--all")
+	if !strings.Contains(everyoneOut, "Blair smoke check") || !strings.Contains(everyoneOut, "Rotate DB password") {
+		t.Errorf("todo ls --all-workspaces --all =\n%s", everyoneOut)
+	}
+	for _, bad := range [][]string{
+		{"todo", "ls", "--all"},
+		{"todo", "ls", "--all-workspaces", "--all", "--mine"},
+		{"todo", "ls", "--all-workspaces", "--all", "--to", "Alex"},
+	} {
+		if _, errOut, code := e.run(human1, bad...); code != 1 || !strings.Contains(errOut, "usage") {
+			t.Errorf("%v = exit %d, stderr %q; want usage error", bad, code, errOut)
+		}
+	}
+	e.ok(human1, "todo", "delete", blairID)
 
 	// Snooze 1d hides from active & --all-workspaces active, then reappears after 24h!
 	e.ok(human2, "todo", "snooze", id2, "1d")
@@ -137,6 +165,33 @@ func TestTodosCLI(t *testing.T) {
 	e.ok(agent, "backlog", "close", "2", "--note", "released")
 	if closed := e.ok(human1, "todo", "show", id3); !strings.Contains(closed, "Auto-closed: item #2 closed") {
 		t.Errorf("todo show after item close = %q", closed)
+	}
+
+	// Structured decision TODO via CLI (`--option`, `--recommend`, `--allow-other`, `--pick`, `--other`).
+	decOut := e.ok(agent, "todo", "add", "Approve release track", "--to", "Alex",
+		"--option", "beta:Beta channel:Staged rollout",
+		"--option", "stable:Stable channel",
+		"--recommend", "beta",
+		"--allow-other",
+	)
+	if !strings.Contains(decOut, "(recommended)") || !strings.Contains(decOut, "allow-other") {
+		t.Fatalf("decision todo add = %q", decOut)
+	}
+	decID := regexp.MustCompile(`TODO #(\d+)`).FindStringSubmatch(decOut)[1]
+	if _, errOut, code := e.run(human1, "todo", "done", decID); code == 0 || !strings.Contains(errOut, "option") {
+		t.Errorf("done without --pick = exit %d, stderr %q", code, errOut)
+	}
+	picked := e.ok(human1, "todo", "done", decID, "--pick", "beta", "--note", "Looks good")
+	if !strings.Contains(picked, "Decision  Beta channel (beta)") {
+		t.Errorf("done --pick = %q", picked)
+	}
+	e.ok(human1, "todo", "reopen", decID)
+	custom := e.ok(human1, "todo", "done", decID, "--other", "Hold until Friday")
+	if !strings.Contains(custom, "Decision  Hold until Friday (other)") {
+		t.Errorf("done --other = %q", custom)
+	}
+	if _, errOut, code := e.run(agent, "todo", "add", "Bad rec", "--to", "Alex", "--option", "a:A", "--option", "b:B", "--recommend", "z"); code != 1 || !strings.Contains(errOut, "recommend") {
+		t.Errorf("bad --recommend = exit %d, stderr %q", code, errOut)
 	}
 
 	// Delete TODO.

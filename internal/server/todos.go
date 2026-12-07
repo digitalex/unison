@@ -8,11 +8,23 @@ import (
 	"github.com/digitalex/unison/internal/store"
 )
 
-// listMyTodos handles GET /api/me/todos: cross-workspace TODOs assigned to the
-// signed-in user across all workspaces they are a member of.
+// listMyTodos handles GET /api/me/todos: cross-workspace TODOs across all
+// workspaces the signed-in user is a member of. Defaults to assignee=me (only
+// entries assigned to the caller); pass ?assignee=all to include teammates'
+// entries across those workspaces (each includes "mine": true|false).
 func (s *Server) listMyTodos(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
-	list, err := s.store.ListUserTodos(r.Context(), signedIn(r).user.ID, status)
+	mineOnly := true
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("assignee"))) {
+	case "", "me":
+		mineOnly = true
+	case "all":
+		mineOnly = false
+	default:
+		writeError(w, http.StatusBadRequest, "assignee must be me or all")
+		return
+	}
+	list, err := s.store.ListUserTodos(r.Context(), signedIn(r).user.ID, status, mineOnly)
 	s.respond(w, http.StatusOK, list, nil, err)
 }
 
@@ -83,13 +95,11 @@ func (s *Server) createTodo(w http.ResponseWriter, r *http.Request) {
 // doneTodo handles POST /api/workspaces/{ws}/todos/{id}/done.
 func (s *Server) doneTodo(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
-	var req struct {
-		Note string `json:"note"`
-	}
+	var req store.TodoDoneInput
 	if !ok || !decode(w, r, &req) {
 		return
 	}
-	td, evs, err := s.store.DoneTodo(r.Context(), actor(r), id, req.Note)
+	td, evs, err := s.store.DoneTodoWith(r.Context(), actor(r), id, req)
 	s.respond(w, http.StatusOK, td, evs, err)
 }
 
