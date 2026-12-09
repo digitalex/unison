@@ -4,7 +4,8 @@ import { ArtifactTypeIcon, UploadArtifactDialog, formatArtifactSize, withArtifac
 import { STATUS_LABELS, ago, blockerTitle, blockersOf, hoursLeft, itemNum, name, submitOnModEnter, useStableParticipants } from "./backlogFormat.js";
 import { ActionLine, REACTIONS, Reactions, withDone, withReaction } from "./Chat.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
-import { itemHref, itemLink, messageLink, spaLink } from "./nav.js";
+import MessageFold from "./MessageFold.jsx";
+import { itemHref, itemLink, messageLink, spaLink, topicLink } from "./nav.js";
 import { assignableParticipants } from "./participants.js";
 import { RecurringMarker } from "./Recurring.jsx";
 import { NewTodoDialog, withTodo } from "./Todos.jsx";
@@ -951,7 +952,9 @@ const ThreadEntryRow = memo(function ThreadEntryRow({
         )}
       </div>
       <div className="comment-body">
-        <MemoMarkdown text={m.body} />
+        <MessageFold text={m.body}>
+          <MemoMarkdown text={m.body} />
+        </MessageFold>
       </div>
       {isChat && m.action_required && (
         <ActionLine message={m} participants={participants} me={me} asksMe={asksMe} needsMe={needsMe} onDone={(done) => onDone(m, done)} />
@@ -1074,10 +1077,11 @@ function ItemThreadComposer({ onSend, mentionPrefill, onMentionConsumed }) {
   );
 }
 
-// ItemThread renders the item's unified conversation thread (#916): chat
-// messages tied to the item (with @mentions, reactions, Needs action, and
-// image attachments) alongside any historical legacy comments, oldest first.
-function ItemThread({ item, path, messages = [], updateMessages, participants, me, call, run, onError }) {
+// ItemThread renders an item's or idea's unified conversation thread (#916,
+// #423): chat messages tied to the item/idea (with @mentions, reactions,
+// Needs action, folding, and image attachments) alongside any historical
+// legacy comments, oldest first.
+export function ItemThread({ item, path, kind = "item", title = "Thread", messages = [], updateMessages, participants, me, call, run, onError }) {
   const [entries, setEntries] = useState(null);
   const [pending, setPending] = useState([]);
   const [removing, setRemoving] = useState([]);
@@ -1086,7 +1090,7 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
   const added = useRef(new Map());
   const seq = useRef(0);
 
-  // Refetch when the unified count changes (live updates reload the item).
+  // Refetch when the unified count changes (live updates reload the item/idea).
   useEffect(() => {
     let current = true;
     call("GET", `${path}/comments`).then(
@@ -1101,14 +1105,20 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
   const participantById = useMemo(() => new Map(participants.map((p) => [p.id, p])), [participants]);
 
   // Overlay live workspace messages (reactions, action done state, newly
-  // received item messages) so changes from Chat or other tabs appear at once.
+  // received messages) so changes from Chat or other tabs appear at once.
   const merged = useMemo(() => {
     const base = entries || [];
     const liveById = new Map();
-    const liveForItem = [];
+    const liveForTarget = [];
     for (const m of messages) {
       liveById.set(m.id, m);
-      if (m.item_id === item.id) liveForItem.push(m);
+      if (kind === "idea") {
+        if (m.idea_id === item.id || (item.promoted_item_id && m.item_id === item.promoted_item_id)) {
+          liveForTarget.push(m);
+        }
+      } else if (m.item_id === item.id) {
+        liveForTarget.push(m);
+      }
     }
     const seenMsgIds = new Set();
     const out = base.map((e) => {
@@ -1116,11 +1126,11 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
       seenMsgIds.add(e.id);
       return liveById.get(e.id) || e;
     });
-    for (const m of liveForItem) {
+    for (const m of liveForTarget) {
       if (!seenMsgIds.has(m.id)) out.push(m);
     }
     return out.sort(compareEntries);
-  }, [entries, messages, item.id]);
+  }, [entries, messages, item.id, item.promoted_item_id, kind]);
 
   const sendComment = useCallback(
     async (sent, actionRequired) => {
@@ -1215,16 +1225,22 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
   const shown = pending.length ? [...confirmed, ...pending] : confirmed;
   const rootMessage = confirmed.find((m) => !m.legacy && !m.parent_id) || confirmed.find((m) => !m.legacy) || null;
   const hasMixedLegacy = confirmed.some((m) => m.legacy) && confirmed.some((m) => !m.legacy);
+  const openTopicKey =
+    kind === "idea"
+      ? item.promoted_item_id
+        ? `item-${item.promoted_item_number || item.promoted_item_id}`
+        : `idea-${item.id}`
+      : `item-${itemNum(item)}`;
 
   return (
     <MentionProvider onMentionClick={insertMention}>
       <section className="detail-section item-thread">
         <div className="item-thread-head">
           <h3>
-            Thread {shown.length > 0 && <span className="muted">({shown.length})</span>}
+            {title} {shown.length > 0 && <span className="muted">({shown.length})</span>}
           </h3>
           {rootMessage && (
-            <a className="item-thread-open-chat" {...messageLink(rootMessage.id)} title="Open this thread in Chat">
+            <a className="item-thread-open-chat" {...topicLink(openTopicKey, item.workspace_id)} title="Open this topic in Chat">
               <MessagesSquare aria-hidden="true" />
               Open in chat
             </a>

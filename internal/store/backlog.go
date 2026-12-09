@@ -1101,6 +1101,9 @@ func (s *Store) DeleteItem(ctx context.Context, actor *Participant, id int64) ([
 		if err := unlinkMessages(t, log, actor, it.ID); err != nil {
 			return err
 		}
+		if _, err := t.Exec(`DELETE FROM topic_reads WHERE topic_key = ?`, itemTopicKey(it.ID)); err != nil {
+			return err
+		}
 		if err := unlinkTodos(t, log, actor, it.ID); err != nil {
 			return err
 		}

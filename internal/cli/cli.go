@@ -181,14 +181,17 @@ Chat:
   chat log [--limit N] [--before ID] recent messages, with threads (marks them
                                      read; up to 1000)
   chat show <message-id>             one message by id
-  chat send <text> [--reply-to ID] [--item ID] [--action]
+  chat send <text> [--reply-to ID] [--item ID | --idea ID] [--action]
                                      post a message (or reply in a thread);
-                                     --item ties it to a backlog item (e.g. a
-                                     status update about the item you work on);
+                                     --item ties it to a backlog item, --idea
+                                     ties it to an idea's discussion thread;
                                      --action asks the people it @mentions to
                                      act (review a PR, answer, set something up)
-  chat read [<message-id>]           mark chat read up to a message (default: the
-                                     newest); --show prints how far you've read
+  chat topics                        list active item/idea chat topics & unread
+  chat read [<message-id>] [--topic item-N|idea-N]
+                                     mark chat (or one topic) read up to a
+                                     message (default: newest); --show prints
+                                     how far you've read
   chat react <message-id> <emoji>    toggle your reaction: 👍 👎 ❤️ 💪 💯 🚀 🎉 😂
                                      (or +1, -1, heart, muscle, 100, rocket,
                                      party, laugh)
@@ -292,7 +295,9 @@ numbered on their own: idea 3 is not backlog item #3):
   idea add <title> [--body B]        (Markdown body)
   idea edit <id> [--title T] [--body B]
   idea delete <id>                   (a backlog item it was moved to stays)
-  idea comment <id> <text>           add to its discussion (@Name mentions)
+  idea comment <id> <text> [--action]
+                                     post into the idea's chat thread (@Name
+                                     mentions; --action asks them to act)
   idea comment <id> --delete CID     delete one of your comments
   idea promote <id> [--position N]   move to backlog: adds an item with the
                                      idea's title, body and discussion, and
@@ -1906,7 +1911,7 @@ func (a *app) chat(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("%w: chat log | chat show <message-id> | chat send <text> | chat read [<message-id>] [--show] | chat react <message-id> <emoji>", errUsage)
+		return fmt.Errorf("%w: chat log | chat show <message-id> | chat send <text> | chat topics | chat read [<message-id>] [--topic T] [--show] | chat react <message-id> <emoji>", errUsage)
 	}
 	switch args[0] {
 	case "log":
@@ -1915,6 +1920,8 @@ func (a *app) chat(args []string) error {
 		return a.chatShow(args[1:])
 	case "send":
 		return a.chatSend(args[1:])
+	case "topics":
+		return a.chatTopics(args[1:])
 	case "react":
 		return a.chatReact(args[1:])
 	case "read":
@@ -1923,24 +1930,61 @@ func (a *app) chat(args []string) error {
 	return fmt.Errorf("%w: unknown chat subcommand %q", errUsage, args[0])
 }
 
-// chatRead moves your chat read marker (#124) up to a message, by default
-// the newest, or with no change shows where it is.
+func (a *app) chatTopics(args []string) error {
+	fs := flag.NewFlagSet("chat topics", flag.ContinueOnError)
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("%w: chat topics takes no arguments", errUsage)
+	}
+	var topics []store.ChatTopic
+	if ok, err := a.call("GET", "/topics", nil, &topics, false); !ok {
+		return err
+	}
+	if len(topics) == 0 {
+		a.printf("No active chat topics.\n")
+		return nil
+	}
+	for _, t := range topics {
+		icon := "📋"
+		ref := fmt.Sprintf("#%d", t.ID)
+		if t.Kind == "idea" {
+			icon = "💡"
+			ref = fmt.Sprintf("idea %d", t.ID)
+		}
+		unread := ""
+		if t.UnreadCount > 0 {
+			unread = fmt.Sprintf("  [%d unread]", t.UnreadCount)
+		}
+		a.printf("%s %-9s %-8s %s (%d)%s\n", icon, t.Key, ref, t.Title, t.MessageCount, unread)
+	}
+	return nil
+}
+
+// chatRead moves your chat read marker (#124) — or a single topic's read
+// marker (#423) — up to a message, by default the newest, or with --show
+// prints where it is.
 func (a *app) chatRead(args []string) error {
 	fs := flag.NewFlagSet("chat read", flag.ContinueOnError)
 	show := fs.Bool("show", false, "only show how far you have read")
+	topic := fs.String("topic", "", "topic key (item-<number> or idea-<id>)")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) > 1 {
-		return fmt.Errorf("%w: chat read [<message-id>] | chat read --show", errUsage)
-	}
-	var out struct {
-		UpTo int64 `json:"up_to"`
+		return fmt.Errorf("%w: chat read [<message-id>] [--topic item-N|idea-N] | chat read --show", errUsage)
 	}
 	if *show {
+		var out store.ReadState
 		if ok, err := a.call("GET", "/read", nil, &out, false); !ok {
 			return err
+		}
+		if *topic != "" {
+			a.printf("Read %s up to #%d (general #%d).\n", *topic, out.Topics[*topic], out.UpTo)
+			return nil
 		}
 		a.printf("Read up to #%d.\n", out.UpTo)
 		return nil
@@ -1957,8 +2001,14 @@ func (a *app) chatRead(args []string) error {
 		if err := a.needToken(); err != nil {
 			return err
 		}
-		if upTo, err = latestMessageID(a.client(), a.ws); err != nil {
-			return err
+		if *topic != "" {
+			if upTo, err = latestTopicMessageID(a.client(), a.ws, *topic); err != nil {
+				return err
+			}
+		} else {
+			if upTo, err = latestMessageID(a.client(), a.ws); err != nil {
+				return err
+			}
 		}
 		if upTo == 0 {
 			if a.jsonOut {
@@ -1968,11 +2018,43 @@ func (a *app) chatRead(args []string) error {
 			return nil
 		}
 	}
-	if ok, err := a.call("PUT", "/read", map[string]int64{"up_to": upTo}, &out, true); !ok {
+	var out struct {
+		UpTo  int64  `json:"up_to"`
+		Topic string `json:"topic"`
+	}
+	payload := map[string]any{"up_to": upTo}
+	if *topic != "" {
+		payload["topic"] = *topic
+	}
+	if ok, err := a.call("PUT", "/read", payload, &out, true); !ok {
 		return err
+	}
+	if *topic != "" {
+		a.printf("Read %s up to #%d.\n", *topic, out.UpTo)
+		return nil
 	}
 	a.printf("Read up to #%d.\n", out.UpTo)
 	return nil
+}
+
+func latestTopicMessageID(c *client, ws, topic string) (int64, error) {
+	var path string
+	switch {
+	case strings.HasPrefix(topic, "item-"):
+		path = "/api/workspaces/" + ws + "/backlog/" + strings.TrimPrefix(topic, "item-") + "/messages"
+	case strings.HasPrefix(topic, "idea-"):
+		path = "/api/workspaces/" + ws + "/ideas/" + strings.TrimPrefix(topic, "idea-") + "/messages"
+	default:
+		return 0, fmt.Errorf("%w: invalid topic %q (want item-<number> or idea-<id>)", errUsage, topic)
+	}
+	var msgs []store.Message
+	if err := c.do("GET", path, nil, &msgs); err != nil {
+		return 0, err
+	}
+	if len(msgs) == 0 {
+		return 0, nil
+	}
+	return msgs[len(msgs)-1].ID, nil
 }
 
 func latestMessageID(c *client, ws string) (int64, error) {
@@ -2208,18 +2290,25 @@ func msgItemNum(m store.Message) int64 {
 	return 0
 }
 
-// itemMarker labels a message about a backlog item: " [item #12]".
+// itemMarker labels a message about a backlog item or idea: " [item #12]" or " [idea 7]".
 func itemMarker(m store.Message) string {
-	if m.ItemID == nil && m.Item == nil {
-		return ""
+	if m.ItemID != nil || m.Item != nil {
+		return fmt.Sprintf(" [item #%d]", msgItemNum(m))
 	}
-	return fmt.Sprintf(" [item #%d]", msgItemNum(m))
+	if m.Idea != nil {
+		return fmt.Sprintf(" [idea %d]", m.Idea.ID)
+	}
+	if m.IdeaID != nil {
+		return fmt.Sprintf(" [idea %d]", *m.IdeaID)
+	}
+	return ""
 }
 
 func (a *app) chatSend(args []string) error {
 	fs := flag.NewFlagSet("chat send", flag.ContinueOnError)
 	replyTo := fs.String("reply-to", "", "message ID to reply to (threads)")
 	item := fs.String("item", "", "backlog item ID the message is about")
+	idea := fs.String("idea", "", "idea ID the message is about")
 	action := fs.Bool("action", false, "ask the people the message @mentions to act")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
@@ -2227,6 +2316,9 @@ func (a *app) chatSend(args []string) error {
 	}
 	if len(pos) == 0 {
 		return fmt.Errorf("%w: chat send <text>", errUsage)
+	}
+	if *item != "" && *idea != "" {
+		return fmt.Errorf("%w: specify either --item or --idea, not both", errUsage)
 	}
 	body := map[string]any{"body": strings.Join(pos, " ")}
 	if *action {
@@ -2248,6 +2340,13 @@ func (a *app) chatSend(args []string) error {
 		}
 		body["item_id"] = id
 	}
+	if *idea != "" {
+		id, err := parseID(*idea)
+		if err != nil {
+			return err
+		}
+		body["idea_id"] = id
+	}
 	var m store.Message
 	ok, err := a.call("POST", "/messages", body, &m, true)
 	if err == nil && replyID > 0 {
@@ -2259,6 +2358,8 @@ func (a *app) chatSend(args []string) error {
 	about := ""
 	if m.Item != nil {
 		about = fmt.Sprintf(" about #%d %q", msgItemNum(m), m.Item.Title)
+	} else if m.Idea != nil {
+		about = fmt.Sprintf(" about idea %d %q", m.Idea.ID, m.Idea.Title)
 	}
 	if m.ActionRequired {
 		people, err := a.participants()
@@ -3569,11 +3670,15 @@ func describeEvent(people map[int64]store.Participant, e store.Event) string {
 		case m.ParentID != nil && m.Item != nil:
 			num := msgItemNum(m)
 			where = fmt.Sprintf(" (reply in thread #%d about item #%d %q — answer with `unison backlog comment %d <text>` or --reply-to %d)", *m.ParentID, num, m.Item.Title, num, *m.ParentID)
+		case m.ParentID != nil && m.Idea != nil:
+			where = fmt.Sprintf(" (reply in thread #%d about idea %d %q — answer with `unison idea comment %d <text>` or --reply-to %d)", *m.ParentID, m.Idea.ID, m.Idea.Title, m.Idea.ID, *m.ParentID)
 		case m.ParentID != nil:
 			where = fmt.Sprintf(" (reply in thread #%d — answer with --reply-to %d)", *m.ParentID, *m.ParentID)
 		case m.Item != nil:
 			num := msgItemNum(m)
 			where = fmt.Sprintf(" (about item #%d %q — answer with `unison backlog comment %d <text>`)", num, m.Item.Title, num)
+		case m.Idea != nil:
+			where = fmt.Sprintf(" (about idea %d %q — answer with `unison idea comment %d <text>`)", m.Idea.ID, m.Idea.Title, m.Idea.ID)
 		}
 		return fmt.Sprintf("💬 [#%d] %s%s%s: %s", m.ID, who, actionMarker(people, m), where, m.Body)
 	case e.Type == "message.deleted":
@@ -3581,6 +3686,9 @@ func describeEvent(people map[int64]store.Participant, e store.Event) string {
 		json.Unmarshal(e.Data, &m)
 		if m.Item != nil {
 			return fmt.Sprintf("💬 %s deleted message #%d on #%d %q", who, m.ID, msgItemNum(m), m.Item.Title)
+		}
+		if m.Idea != nil {
+			return fmt.Sprintf("💬 %s deleted message #%d on idea %d %q", who, m.ID, m.Idea.ID, m.Idea.Title)
 		}
 		return fmt.Sprintf("💬 %s deleted message #%d", who, m.ID)
 	case strings.HasPrefix(e.Type, "backlog."):

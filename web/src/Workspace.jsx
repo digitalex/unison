@@ -1,17 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Bot, CheckSquare, ChevronDown, Compass, FileText, Flag, FolderGit2, Globe, Keyboard, KeyRound, LayoutGrid, Lightbulb, Link2, ListTodo, MessageCircle, MessageSquarePlus, Pencil, Plus, RefreshCw, Repeat, Settings, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, Bot, CheckSquare, ChevronDown, Compass, FileText, Flag, FolderGit2, Globe, Keyboard, KeyRound, LayoutGrid, Lightbulb, Link2, ListChecks, ListTodo, MessageCircle, MessageSquarePlus, Pencil, Plus, RefreshCw, Repeat, Search, Settings, UserPlus } from "lucide-react";
 import { ApiError, PageUnloadingError, getToken, setToken, workspaceApi } from "./api.js";
 import { AccountMenu } from "./Account.jsx";
 import { markSeen } from "./activity.js";
 import Artifacts, { withArtifact } from "./Artifacts.jsx";
 import Backlog from "./Backlog.jsx";
 import Chat from "./Chat.jsx";
+import { buildChatTopics, computeChatUnreadSummary, parseTopicParam } from "./chatTopics.js";
 import Feedback, { withFeedback } from "./Feedback.jsx";
 import FeedbackDialog from "./FeedbackDialog.jsx";
 import { GatePage, JoinForm } from "./Gate.jsx";
 import { LinkDialog } from "./Links.jsx";
 import MeDialog from "./MeDialog.jsx";
-import { OPEN_ITEM, SHOW_MESSAGE, spaLink } from "./nav.js";
+import { OPEN_ITEM, OPEN_TOPIC, SHOW_MESSAGE, spaLink, topicHref } from "./nav.js";
 import { notifySupported, useNotifier } from "./notify.js";
 import { PendingReviewList, PendingReviewSetup, usePendingReviews } from "./PendingReview.jsx";
 import { agentStatus } from "./agents.js";
@@ -95,8 +96,11 @@ function collectionFor({ type, data }) {
   // about an item changes the item's message count; one that asks people to
   // act (or is marked done) changes counts of open actions (on /me).
   if (type.startsWith("message.")) {
-    if (!data?.id) return ["messages", "me"];
-    return type === "message.done" || type === "message.undone" || data.action_required ? ["me"] : [];
+    if (!data?.id) return ["messages", "me", "ideas"];
+    const reloads = [];
+    if (type === "message.done" || type === "message.undone" || data.action_required) reloads.push("me");
+    if (data.idea_id) reloads.push("ideas");
+    return reloads;
   }
   // Item events carry the item and are applied in place too (#105). Those
   // that renumber the queue or update dependencies/pause state also reload
@@ -238,12 +242,35 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const sectionsNow = useRef(sections);
   sectionsNow.current = sections;
   const screens = useScreens(id, view, sectionSlug, navigate, backlogNow, sectionsNow);
+  const { activeTopic, openTopic } = useActiveTopic(id, view, navigate);
   const shownMessage = useShownMessage(screens.show);
-  const { unread, newAfter } = useChatUnread(id, messages, me, view === "chat", call);
+  const { unread, newAfter, generalSeenId, topicSeen, markTopicRead } = useChatUnread(
+    id,
+    messages,
+    backlog,
+    me,
+    view === "chat" && !activeTopic,
+    call,
+  );
+  const chatTopics = useMemo(
+    () =>
+      buildChatTopics({
+        items: backlog,
+        ideas,
+        messages,
+        activeTopicKey: activeTopic?.key || null,
+        generalSeenId,
+        topicSeen,
+        meId: me?.id,
+        cap: 5,
+      }),
+    [backlog, ideas, messages, activeTopic?.key, generalSeenId, topicSeen, me?.id],
+  );
   const [mention, setMention] = useState(null); // A name to start a chat message with.
   const [error, setError] = useState("");
   const [editingMe, setEditingMe] = useState(false); // MeDialog is open
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [topicSwitcherOpen, setTopicSwitcherOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const tourChecked = useRef(false);
   const [upgradeReady, setUpgradeReady] = useState(false);
@@ -260,6 +287,11 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
 
   useEffect(() => {
     const onKey = (e) => {
+      if (joined && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setTopicSwitcherOpen((open) => !open);
+        return;
+      }
       if (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && e.keyCode !== 229 && !isEditableTarget(e.target)) {
         if (shortcutsOpen) {
           e.preventDefault();
@@ -775,6 +807,9 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
         screensList={visibleScreens}
         sections={sections}
         sectionCounts={sectionCounts}
+        chatTopics={chatTopics}
+        activeTopic={activeTopic}
+        onOpenTopic={openTopic}
         view={view}
         joined={joined}
         live={live}
@@ -875,11 +910,15 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
               mention={mention}
               onMentioned={() => setMention(null)}
               items={backlog}
+              ideas={ideas}
               participants={participants}
               me={me}
               call={call}
               onError={setError}
               shown={shownMessage}
+              activeTopic={activeTopic}
+              topicSeen={topicSeen}
+              onMarkTopicRead={markTopicRead}
               hasMoreMessages={hasMoreMessages}
               loadingOlder={loadingOlder}
               onLoadOlder={loadOlderMessages}
@@ -887,7 +926,18 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
               error={errorBar}
             />
           ) : view === "ideas" ? (
-            <Ideas ideas={ideas} setIdeas={setIdeas} participants={stableParticipants} me={me} call={call} onError={setError} head={headExtras} error={errorBar} />
+            <Ideas
+              ideas={ideas}
+              setIdeas={setIdeas}
+              messages={messages}
+              updateMessages={setMessages}
+              participants={stableParticipants}
+              me={me}
+              call={call}
+              onError={setError}
+              head={headExtras}
+              error={errorBar}
+            />
           ) : view === "feedback" ? (
             <Feedback
               feedback={feedback}
@@ -997,6 +1047,18 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
           )}
         </main>
       )}
+      {topicSwitcherOpen && (
+        <TopicSwitcherDialog
+          items={backlog}
+          ideas={ideas}
+          chatTopics={chatTopics}
+          onSelect={(topicKey) => {
+            setTopicSwitcherOpen(false);
+            openTopic(topicKey);
+          }}
+          onClose={() => setTopicSwitcherOpen(false)}
+        />
+      )}
       {joined && <TabBar view={view} screensList={visibleScreens} counts={counts} screens={screens} />}
     </div>
     </MentionProvider>
@@ -1016,7 +1078,7 @@ function useScreens(id, view, sectionSlug, navigate, backlogNow, sectionsNow) {
   current.current = activeScreen;
   const show = (screen, rest = "") => {
     const target = path(screen) + rest;
-    if (current.current !== screen || rest || window.location.pathname !== path(screen)) navigate(target);
+    if (current.current !== screen || rest || window.location.pathname !== path(screen) || window.location.search) navigate(target);
   };
   useEffect(() => {
     const onOpenItem = (e) => {
@@ -1043,19 +1105,63 @@ function useScreens(id, view, sectionSlug, navigate, backlogNow, sectionsNow) {
   return { show, link };
 }
 
-// useChatUnread counts the messages from others that arrived since you last
-// had the chat screen open. How far you have read is kept on the server
-// (#124), shared with your other devices, and cached locally for a fast
-// first paint. newAfter is the newest message you had seen when you opened
-// chat: later ones are new to you.
-function useChatUnread(workspaceId, messages, me, active, call) {
+function topicFromURL() {
+  if (typeof window === "undefined") return null;
+  return parseTopicParam(new URLSearchParams(window.location.search).get("topic"));
+}
+
+// useActiveTopic tracks the ?topic=item-N / ?topic=idea-N query parameter
+// when on the Chat screen, and handles OPEN_TOPIC navigation events (#423).
+function useActiveTopic(workspaceId, view, navigate) {
+  const [topic, setTopic] = useState(() => (view === "chat" ? topicFromURL() : null));
+  useEffect(() => {
+    setTopic(view === "chat" ? topicFromURL() : null);
+  }, [view, workspaceId]);
+  useEffect(() => {
+    const onPop = () => setTopic(topicFromURL());
+    const onOpen = (e) => {
+      const parsed = parseTopicParam(e.detail);
+      if (!parsed) return;
+      setTopic(parsed);
+      navigate(topicHref(parsed.key, workspaceId));
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener(OPEN_TOPIC, onOpen);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener(OPEN_TOPIC, onOpen);
+    };
+  }, [workspaceId, navigate]);
+  const openTopic = useCallback(
+    (topicKey) => {
+      if (!topicKey) {
+        setTopic(null);
+        navigate(`/w/${workspaceId}/chat`);
+        return;
+      }
+      const parsed = parseTopicParam(topicKey);
+      if (!parsed) return;
+      setTopic(parsed);
+      navigate(topicHref(parsed.key, workspaceId));
+    },
+    [workspaceId, navigate],
+  );
+  return { activeTopic: view === "chat" ? topic : null, openTopic };
+}
+
+// useChatUnread counts unread messages across general chat and topics (#124,
+// #423). General chat advances read_up_to only when general chat is open
+// (not a topic); opening a topic advances only that topic's read marker.
+function useChatUnread(workspaceId, messages, items, me, generalActive, call) {
   const seenKey = `unison.chat.seen.${workspaceId}`;
+  const topicSeenKey = `unison.chat.topics.seen.${workspaceId}`;
   const [seenId, setSeenId] = useState(() => storedNumber(seenKey));
+  const [topicSeen, setTopicSeen] = useState(() => storedJSONMap(topicSeenKey));
   const [seenAtOpen, setSeenAtOpen] = useState(null);
   const [serverId, setServerId] = useState(null); // The server's marker, once fetched.
   const latestId = messages.reduce((max, m) => Math.max(max, m.id), 0);
-  // Fetch the server's marker on joining and whenever the tab comes back, so
-  // reading on your phone clears the unread here too.
+  // Fetch the server's markers on joining and whenever the tab comes back, so
+  // reading on another device clears the unread here too.
   useEffect(() => {
     if (!me) return;
     const fetchRead = () =>
@@ -1064,35 +1170,91 @@ function useChatUnread(workspaceId, messages, me, active, call) {
           if (!r) return;
           setServerId(r.up_to || 0);
           setSeenId((s) => Math.max(s, r.up_to || 0));
+          if (r.topics && typeof r.topics === "object") {
+            setTopicSeen((prev) => {
+              let changed = false;
+              const next = { ...prev };
+              for (const [k, v] of Object.entries(r.topics)) {
+                if (typeof v === "number" && v > (next[k] || 0)) {
+                  next[k] = v;
+                  changed = true;
+                }
+              }
+              if (changed) {
+                try {
+                  localStorage.setItem(topicSeenKey, JSON.stringify(next));
+                } catch {}
+                return next;
+              }
+              return prev;
+            });
+          }
         })
         .catch(() => {});
     fetchRead();
     window.addEventListener("focus", fetchRead);
     return () => window.removeEventListener("focus", fetchRead);
-  }, [call, me?.id]);
+  }, [call, me?.id, topicSeenKey]);
   // Before the effect below marks everything seen.
-  useEffect(() => setSeenAtOpen(active ? seenId : null), [active]);
+  useEffect(() => setSeenAtOpen(generalActive ? seenId : null), [generalActive]);
   useEffect(() => {
-    if (active && latestId > seenId) {
+    if (generalActive && latestId > seenId) {
       try {
         localStorage.setItem(seenKey, String(latestId));
       } catch {}
       setSeenId(latestId);
     }
-  }, [active, latestId, seenId, seenKey]);
-  // Tell the server when you have read further than it knows (this also
-  // uploads what this browser had read before the marker moved there).
+  }, [generalActive, latestId, seenId, seenKey]);
+  // Tell the server when general chat has been read further than it knows.
   useEffect(() => {
     if (me && serverId !== null && seenId > serverId) {
       setServerId(seenId);
       call("PUT", "/read", { up_to: seenId }).catch(() => {});
     }
   }, [me?.id, serverId, seenId, call]);
+
+  const markTopicRead = useCallback(
+    (topicKey, upTo) => {
+      if (!topicKey || !upTo || upTo <= 0) return;
+      setTopicSeen((prev) => {
+        if (upTo <= (prev[topicKey] || 0)) return prev;
+        const next = { ...prev, [topicKey]: upTo };
+        try {
+          localStorage.setItem(topicSeenKey, JSON.stringify(next));
+        } catch {}
+        if (me) {
+          call("PUT", "/read", { up_to: upTo, topic: topicKey }).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [call, me?.id, topicSeenKey],
+  );
+
+  const summary = useMemo(
+    () => computeChatUnreadSummary({ messages, generalSeenId: seenId, topicSeen, meId: me?.id, items }),
+    [messages, seenId, topicSeen, me?.id, items],
+  );
+
   return {
-    // Your own messages are never unread.
-    unread: messages.filter((m) => m.id > seenId && m.author_id !== me?.id).length,
+    unread: summary.totalUnread,
+    generalUnread: summary.generalUnread,
     newAfter: seenAtOpen ?? seenId,
+    generalSeenId: seenId,
+    topicSeen,
+    markTopicRead,
   };
+}
+
+function storedJSONMap(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 function storedNumber(key) {
@@ -1319,10 +1481,35 @@ function SectionHeading({ title, count, open, onToggle, ariaControls }) {
 // here (humans and agents, each with Invite), pull requests pending review (with a GitHub
 // token, #127), links out (product, canvas, repositories, custom links #299),
 // then settings and your account at the bottom.
-function Sidebar({ workspace, screensList = SCREENS, sections = [], sectionCounts = {}, view, joined, live, counts, screens, account, onOpenShortcuts, onStartTour, onSendFeedback, navigate, participants, people, reviews, call, resizer = null }) {
+function Sidebar({
+  workspace,
+  screensList = SCREENS,
+  sections = [],
+  sectionCounts = {},
+  chatTopics = null,
+  activeTopic = null,
+  onOpenTopic = null,
+  view,
+  joined,
+  live,
+  counts,
+  screens,
+  account,
+  onOpenShortcuts,
+  onStartTour,
+  onSendFeedback,
+  navigate,
+  participants,
+  people,
+  reviews,
+  call,
+  resizer = null,
+}) {
   const repos = workspace.repos || [];
   const links = workspace.links || [];
   const [editingLink, setEditingLink] = useState(null); // A link, or "new".
+  const [showAllItemTopics, setShowAllItemTopics] = useState(false);
+  const [showAllIdeaTopics, setShowAllIdeaTopics] = useState(false);
   const height = useWindowHeight();
   const isLowHeight = height < LOW_HEIGHT_THRESHOLD;
   const isVeryLowHeight = height < VERY_LOW_HEIGHT_THRESHOLD;
@@ -1342,6 +1529,32 @@ function Sidebar({ workspace, screensList = SCREENS, sections = [], sectionCount
   const peopleCount = (kind) => (participants ? participants.filter(KINDS[kind]).length : null);
   const linksCount = (workspace.product_url ? 1 : 0) + (workspace.canvas_url ? 1 : 0) + repos.length + links.length;
   const needsToken = joined && !workspace.has_github_token;
+
+  const renderTopicRow = (t) => {
+    const isCurrent = view === "chat" && activeTopic?.key === t.key;
+    const isIdea = t.kind === "idea";
+    const ref = isIdea ? `idea ${t.id}` : `#${t.id}`;
+    return (
+      <li key={`topic-${t.key}`}>
+        <a
+          className="nav-link nav-section-link nav-topic-link"
+          href={topicHref(t.key, workspace.id)}
+          aria-current={isCurrent ? "page" : undefined}
+          title={`${ref} ${t.title}`}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+            e.preventDefault();
+            onOpenTopic?.(t.key);
+          }}
+        >
+          {isIdea ? <Lightbulb aria-hidden="true" /> : <ListChecks aria-hidden="true" />}
+          <span className="nav-topic-ref">{ref}</span>
+          <span className="nav-text">{t.title}</span>
+          {t.unreadCount > 0 && <span className="nav-unread" aria-label={`${t.unreadCount} unread`} />}
+        </a>
+      </li>
+    );
+  };
 
   return (
     <nav className="sidebar" aria-label="Workspace">
@@ -1367,29 +1580,75 @@ function Sidebar({ workspace, screensList = SCREENS, sections = [], sectionCount
         {joined && (
           <ul className="nav-list" aria-label="Screens">
             {screensList.flatMap(({ id, label, Icon, key }) => {
+              const linkProps = screens.link(id);
+              const mainLinkProps =
+                id === "chat" && activeTopic
+                  ? {
+                      ...linkProps,
+                      "aria-current": undefined,
+                    }
+                  : linkProps;
               const mainItem = (
                 <li key={id}>
-                  <a className="nav-link" data-tour={id} aria-keyshortcuts={key} title={`${label} (${key})`} {...screens.link(id)}>
+                  <a className="nav-link" data-tour={id} aria-keyshortcuts={key} title={`${label} (${key})`} {...mainLinkProps}>
                     <Icon aria-hidden="true" />
                     {label}
                     <ScreenCount screen={id} counts={counts} />
                   </a>
                 </li>
               );
-              if (id !== "backlog" || sections.length === 0) return [mainItem];
-              const sectionItems = sections.map((sec) => {
-                const count = sectionCounts[sec.id] || 0;
-                return (
-                  <li key={`sec-${sec.id}`}>
-                    <a className="nav-link nav-section-link" title={sec.name} {...screens.link(`s/${sec.slug}`)}>
-                      <SectionIcon icon={sec.icon} aria-hidden="true" />
-                      <span className="nav-text">{sec.name}</span>
-                      {count > 0 && <span className="nav-count">{count}</span>}
-                    </a>
-                  </li>
-                );
-              });
-              return [mainItem, ...sectionItems];
+              if (id === "backlog" && sections.length > 0) {
+                const sectionItems = sections.map((sec) => {
+                  const count = sectionCounts[sec.id] || 0;
+                  return (
+                    <li key={`sec-${sec.id}`}>
+                      <a className="nav-link nav-section-link" title={sec.name} {...screens.link(`s/${sec.slug}`)}>
+                        <SectionIcon icon={sec.icon} aria-hidden="true" />
+                        <span className="nav-text">{sec.name}</span>
+                        {count > 0 && <span className="nav-count">{count}</span>}
+                      </a>
+                    </li>
+                  );
+                });
+                return [mainItem, ...sectionItems];
+              }
+              if (id === "chat" && chatTopics) {
+                const itemGroup = chatTopics.itemTopics;
+                const ideaGroup = chatTopics.ideaTopics;
+                const itemsToShow = showAllItemTopics ? itemGroup.all : itemGroup.visible;
+                const ideasToShow = showAllIdeaTopics ? ideaGroup.all : ideaGroup.visible;
+                const topicRows = [];
+                for (const t of itemsToShow) topicRows.push(renderTopicRow(t));
+                if (itemGroup.hiddenCount > 0) {
+                  topicRows.push(
+                    <li key="topic-items-more">
+                      <button
+                        type="button"
+                        className="nav-link nav-section-link nav-topic-more"
+                        onClick={() => setShowAllItemTopics((v) => !v)}
+                      >
+                        {showAllItemTopics ? "Show fewer items" : `Show ${itemGroup.hiddenCount} more item${itemGroup.hiddenCount === 1 ? "" : "s"}`}
+                      </button>
+                    </li>,
+                  );
+                }
+                for (const t of ideasToShow) topicRows.push(renderTopicRow(t));
+                if (ideaGroup.hiddenCount > 0) {
+                  topicRows.push(
+                    <li key="topic-ideas-more">
+                      <button
+                        type="button"
+                        className="nav-link nav-section-link nav-topic-more"
+                        onClick={() => setShowAllIdeaTopics((v) => !v)}
+                      >
+                        {showAllIdeaTopics ? "Show fewer ideas" : `Show ${ideaGroup.hiddenCount} more idea${ideaGroup.hiddenCount === 1 ? "" : "s"}`}
+                      </button>
+                    </li>,
+                  );
+                }
+                return [mainItem, ...topicRows];
+              }
+              return [mainItem];
             })}
           </ul>
         )}
@@ -1897,3 +2156,112 @@ function People({ kind, participants, me, now, onEditMe, onMention }) {
     </ul>
   );
 }
+
+// TopicSwitcherDialog (Cmd/Ctrl+K): jump to general Chat or any item/idea
+// topic by typing its title or number (#423).
+function TopicSwitcherDialog({ items = [], ideas = [], chatTopics, onSelect, onClose }) {
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const candidates = useMemo(() => {
+    const out = [{ key: null, kind: "general", ref: "Chat", title: "General workspace chat", unreadCount: 0 }];
+    const seen = new Set();
+    if (chatTopics) {
+      for (const t of [...chatTopics.itemTopics.all, ...chatTopics.ideaTopics.all]) {
+        seen.add(t.key);
+        out.push({
+          key: t.key,
+          kind: t.kind,
+          ref: t.kind === "idea" ? `idea ${t.id}` : `#${t.id}`,
+          title: t.title,
+          unreadCount: t.unreadCount,
+        });
+      }
+    }
+    for (const it of items) {
+      if (it.status === "done") continue;
+      const num = itemNum(it);
+      const key = `item-${num}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, kind: "item", ref: `#${num}`, title: it.title, unreadCount: 0 });
+    }
+    for (const d of ideas) {
+      if (d.status !== "open") continue;
+      const key = `idea-${d.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ key, kind: "idea", ref: `idea ${d.id}`, title: d.title, unreadCount: 0 });
+    }
+    return out;
+  }, [items, ideas, chatTopics]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return candidates.slice(0, 20);
+    return candidates
+      .filter((c) => c.title.toLowerCase().includes(q) || c.ref.toLowerCase().includes(q) || (c.key && c.key.includes(q)))
+      .slice(0, 20);
+  }, [candidates, query]);
+
+  useEffect(() => {
+    setIndex(0);
+  }, [query]);
+
+  const onKeyDown = (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setIndex((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setIndex((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
+    } else if (e.key === "Enter" && filtered[index]) {
+      e.preventDefault();
+      onSelect(filtered[index].key);
+    }
+  };
+
+  return (
+    <Dialog title="Jump to topic" onClose={onClose} className="topic-switcher-dialog">
+      <div className="topic-switcher" onKeyDown={onKeyDown}>
+        <div className="topic-switcher-input-wrap">
+          <Search aria-hidden="true" />
+          <Input
+            data-autofocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter topics by #number, idea, or title…"
+            aria-label="Filter topics"
+          />
+        </div>
+        <ul className="topic-switcher-list" role="listbox" aria-label="Chat topics">
+          {filtered.length === 0 ? (
+            <li className="topic-switcher-empty">No matching topics.</li>
+          ) : (
+            filtered.map((c, i) => (
+              <li key={c.key || "general"} role="option" aria-selected={i === index}>
+                <button
+                  type="button"
+                  className={i === index ? "topic-switcher-row active" : "topic-switcher-row"}
+                  onMouseEnter={() => setIndex(i)}
+                  onClick={() => onSelect(c.key)}
+                >
+                  {c.kind === "idea" ? (
+                    <Lightbulb aria-hidden="true" />
+                  ) : c.kind === "item" ? (
+                    <ListChecks aria-hidden="true" />
+                  ) : (
+                    <MessageCircle aria-hidden="true" />
+                  )}
+                  <span className="nav-topic-ref">{c.ref}</span>
+                  <span className="topic-switcher-title">{c.title}</span>
+                  {c.unreadCount > 0 && <span className="nav-unread" aria-label={`${c.unreadCount} unread`} />}
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      </div>
+    </Dialog>
+  );
+}
+

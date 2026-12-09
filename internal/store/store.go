@@ -140,6 +140,10 @@ type Message struct {
 	ItemID     *int64       `json:"item_id,omitempty"`
 	ItemNumber int64        `json:"item_number,omitempty"`
 	Item       *MessageItem `json:"item,omitempty"`
+	// IdeaID ties the message to an idea of the same workspace (its discussion
+	// thread, #423); Idea summarizes that idea.
+	IdeaID *int64       `json:"idea_id,omitempty"`
+	Idea   *MessageIdea `json:"idea,omitempty"`
 	// Reactions are the emoji on the message, in ReactionEmoji order.
 	Reactions []Reaction `json:"reactions,omitempty"`
 	// ActionRequired marks a message that asks the participants it
@@ -148,18 +152,19 @@ type Message struct {
 	ActionRequired bool    `json:"action_required,omitempty"`
 	ActionFor      []int64 `json:"action_for,omitempty"`
 	DoneBy         []int64 `json:"done_by,omitempty"`
-	// Legacy marks historical comments from the read-only item_comments table
-	// returned alongside chat messages in unified item threads (#916).
+	// Legacy marks historical comments from the read-only item_comments or
+	// idea_comments tables returned alongside chat messages in unified threads.
 	Legacy bool `json:"legacy,omitempty"`
 }
 
 // NewMessage is a chat message to post: a reply in ParentID's thread,
-// about backlog item ItemID, asking the participants it @mentions to act
-// (ActionRequired); all optional but the body.
+// about backlog item ItemID or idea IdeaID, asking the participants it
+// @mentions to act (ActionRequired); all optional but the body.
 type NewMessage struct {
 	Body           string
 	ParentID       *int64
 	ItemID         *int64
+	IdeaID         *int64
 	ActionRequired bool
 }
 
@@ -170,6 +175,14 @@ type MessageItem struct {
 	Title      string `json:"title"`
 	Status     string `json:"status"`
 	AssigneeID *int64 `json:"assignee_id,omitempty"`
+}
+
+// MessageIdea is the idea a message is about, in brief.
+type MessageIdea struct {
+	ID        int64  `json:"id"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	CreatedBy int64  `json:"created_by,omitempty"`
 }
 
 // Backlog item statuses.
@@ -717,8 +730,6 @@ func deleteWorkspace(t *tx, id string) error {
 		`DELETE FROM artifacts WHERE workspace_id = ?`,
 		`DELETE FROM schedules WHERE workspace_id = ?`,
 		`DELETE FROM feedback_reports WHERE workspace_id = ?`,
-		`DELETE FROM idea_comments WHERE workspace_id = ?`,
-		`DELETE FROM ideas WHERE workspace_id = ?`,
 		`DELETE FROM item_comments WHERE workspace_id = ?`,
 		`DELETE FROM item_prs WHERE workspace_id = ?`,
 		`DELETE FROM item_needs WHERE workspace_id = ?`,
@@ -726,6 +737,8 @@ func deleteWorkspace(t *tx, id string) error {
 		`DELETE FROM message_actions WHERE workspace_id = ?`,
 		`UPDATE messages SET parent_id = NULL WHERE workspace_id = ?`,
 		`DELETE FROM messages WHERE workspace_id = ?`,
+		`DELETE FROM idea_comments WHERE workspace_id = ?`,
+		`DELETE FROM ideas WHERE workspace_id = ?`,
 		`DELETE FROM todos WHERE workspace_id = ?`,
 		`DELETE FROM items WHERE workspace_id = ?`,
 		`DELETE FROM sections WHERE workspace_id = ?`,
@@ -1070,15 +1083,19 @@ func (s *Store) UpdateParticipant(ctx context.Context, p *Participant, patch Par
 
 // ---- Chat ----
 
-// selectMessages selects messages (alias m) with the item each is about.
-const selectMessages = `SELECT m.id, m.workspace_id, m.author_id, m.parent_id, m.body, m.created_at, m.item_id, COALESCE(i.number, m.item_id) AS item_number, i.title, i.status, i.assignee_id
-	FROM messages m LEFT JOIN items i ON i.id = m.item_id`
+// selectMessages selects messages (alias m) with the item and/or idea each is about.
+const selectMessages = `SELECT m.id, m.workspace_id, m.author_id, m.parent_id, m.body, m.created_at,
+	m.item_id, COALESCE(i.number, m.item_id) AS item_number, i.title AS item_title, i.status AS item_status, i.assignee_id,
+	m.idea_id, d.title AS idea_title, d.status AS idea_status, d.created_by AS idea_created_by
+	FROM messages m LEFT JOIN items i ON i.id = m.item_id LEFT JOIN ideas d ON d.id = m.idea_id`
 
 func scanMessage(row interface{ Scan(...any) error }) (*Message, error) {
 	var m Message
-	var parent, item, itemNum, assignee sql.NullInt64
-	var title, status sql.NullString
-	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.AuthorID, &parent, &m.Body, &m.CreatedAt, &item, &itemNum, &title, &status, &assignee); err != nil {
+	var parent, item, itemNum, assignee, idea, ideaCreatedBy sql.NullInt64
+	var title, status, ideaTitle, ideaStatus sql.NullString
+	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.AuthorID, &parent, &m.Body, &m.CreatedAt,
+		&item, &itemNum, &title, &status, &assignee,
+		&idea, &ideaTitle, &ideaStatus, &ideaCreatedBy); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -1096,6 +1113,10 @@ func scanMessage(row interface{ Scan(...any) error }) (*Message, error) {
 			mi.AssigneeID = &a
 		}
 		m.Item = mi
+	}
+	if idea.Valid {
+		m.IdeaID = &idea.Int64
+		m.Idea = &MessageIdea{ID: idea.Int64, Title: ideaTitle.String, Status: ideaStatus.String, CreatedBy: ideaCreatedBy.Int64}
 	}
 	return &m, nil
 }
@@ -1123,14 +1144,17 @@ func (s *Store) PostMessage(ctx context.Context, author *Participant, body strin
 }
 
 // Post posts a chat message, optionally as a reply in a thread, about a
-// backlog item (which must be in the author's workspace), or asking the
-// participants it @mentions to act. Replies inherit no item: each message
+// backlog item or idea (which must be in the author's workspace), or asking
+// the participants it @mentions to act. Replies inherit no item: each message
 // says what it is about. A reply marks its thread's root done for the
 // author's account, if the root asked them to act.
 func (s *Store) Post(ctx context.Context, author *Participant, msg NewMessage) (*Message, []Event, error) {
-	body, parentID, itemID := strings.TrimSpace(msg.Body), msg.ParentID, msg.ItemID
+	body, parentID, itemID, ideaID := strings.TrimSpace(msg.Body), msg.ParentID, msg.ItemID, msg.IdeaID
 	if body == "" {
 		return nil, nil, fmt.Errorf("%w: message body is required", ErrInvalid)
+	}
+	if itemID != nil && ideaID != nil {
+		return nil, nil, fmt.Errorf("%w: cannot link a message to both a backlog item and an idea", ErrInvalid)
 	}
 	var m *Message
 	evs, err := s.tx(ctx, func(t *tx, log *eventLog) error {
@@ -1147,6 +1171,8 @@ func (s *Store) Post(ctx context.Context, author *Participant, msg NewMessage) (
 		var resolvedItemID *int64
 		var itemNumber int64
 		var about *MessageItem
+		var resolvedIdeaID *int64
+		var aboutIdea *MessageIdea
 		if itemID != nil {
 			it, err := getItem(t, author.WorkspaceID, *itemID)
 			if errors.Is(err, ErrNotFound) {
@@ -1158,12 +1184,44 @@ func (s *Store) Post(ctx context.Context, author *Participant, msg NewMessage) (
 			itemNumber = it.DisplayNumber()
 			about = &MessageItem{ID: it.ID, Number: itemNumber, Title: it.Title, Status: it.Status, AssigneeID: it.AssigneeID}
 		}
-		id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, created_at, item_id) VALUES (?, ?, ?, ?, ?, ?)`, "id",
-			author.WorkspaceID, author.ID, parentID, body, log.now, resolvedItemID)
+		if ideaID != nil {
+			d, err := getIdea(t, author.WorkspaceID, *ideaID)
+			if errors.Is(err, ErrNotFound) {
+				return fmt.Errorf("%w: there is no idea %d in this workspace", ErrInvalid, *ideaID)
+			} else if err != nil {
+				return err
+			}
+			idCopy := d.ID
+			resolvedIdeaID = &idCopy
+			aboutIdea = &MessageIdea{ID: d.ID, Title: d.Title, Status: d.Status, CreatedBy: d.CreatedBy}
+			// If the idea was already promoted to a backlog item, attach to its
+			// backlog item too so the conversation stays one thread (#423).
+			if d.PromotedItemID != nil {
+				if it, err := getItemByID(t, author.WorkspaceID, *d.PromotedItemID); err == nil {
+					resolvedItemID = &it.ID
+					itemNumber = it.DisplayNumber()
+					about = &MessageItem{ID: it.ID, Number: itemNumber, Title: it.Title, Status: it.Status, AssigneeID: it.AssigneeID}
+				}
+			}
+		}
+		id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, created_at, item_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?)`, "id",
+			author.WorkspaceID, author.ID, parentID, body, log.now, resolvedItemID, resolvedIdeaID)
 		if err != nil {
 			return err
 		}
-		m = &Message{ID: id, WorkspaceID: author.WorkspaceID, AuthorID: author.ID, ParentID: parentID, Body: body, CreatedAt: log.now, ItemID: resolvedItemID, ItemNumber: itemNumber, Item: about}
+		m = &Message{
+			ID:          id,
+			WorkspaceID: author.WorkspaceID,
+			AuthorID:    author.ID,
+			ParentID:    parentID,
+			Body:        body,
+			CreatedAt:   log.now,
+			ItemID:      resolvedItemID,
+			ItemNumber:  itemNumber,
+			Item:        about,
+			IdeaID:      resolvedIdeaID,
+			Idea:        aboutIdea,
+		}
 		if msg.ActionRequired {
 			if err := addActions(t, m); err != nil {
 				return err
@@ -1237,6 +1295,20 @@ func (s *Store) ItemMessages(ctx context.Context, wsID string, itemID int64) ([]
 		return nil, err
 	}
 	return s.withDetails(ctx, wsID)(scanMessages(s.db.QueryContext(ctx, selectMessages+` WHERE m.workspace_id = ? AND m.item_id = ? ORDER BY m.id`, wsID, realID)))
+}
+
+// IdeaMessages returns the chat messages about an idea (including messages on
+// its promoted backlog item, if any), oldest first, or ErrNotFound when the
+// workspace has no such idea.
+func (s *Store) IdeaMessages(ctx context.Context, wsID string, ideaID int64) ([]Message, error) {
+	d, err := s.GetIdea(ctx, wsID, ideaID)
+	if err != nil {
+		return nil, err
+	}
+	if d.PromotedItemID != nil {
+		return s.withDetails(ctx, wsID)(scanMessages(s.db.QueryContext(ctx, selectMessages+` WHERE m.workspace_id = ? AND (m.idea_id = ? OR m.item_id = ?) ORDER BY m.id`, wsID, d.ID, *d.PromotedItemID)))
+	}
+	return s.withDetails(ctx, wsID)(scanMessages(s.db.QueryContext(ctx, selectMessages+` WHERE m.workspace_id = ? AND m.idea_id = ? ORDER BY m.id`, wsID, d.ID)))
 }
 
 // ---- Events ----

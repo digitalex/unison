@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Lightbulb, MessageSquare, Pencil, Plus, Trash2 } from "lucide-react";
 import { ago, itemNum, name, submitOnModEnter, useStableParticipants } from "./backlogFormat.js";
-import { Comments } from "./BacklogItemDialog.jsx";
+import { ItemThread } from "./BacklogItemDialog.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
 import { MentionTextarea } from "./mentions.jsx";
 import { ideaHref, itemLink } from "./nav.js";
@@ -55,7 +55,7 @@ function urlWithIdea(id) {
   return u.pathname + u.search + u.hash;
 }
 
-export default function Ideas({ ideas, setIdeas, participants, me, call, onError, head, error }) {
+export default function Ideas({ ideas, setIdeas, messages = [], updateMessages, participants, me, call, onError, head, error }) {
   const [opened, setOpenedState] = useState(ideaFromURL); // An idea id, or "new".
   const seenIdea = useRef(null);
   const setOpened = useCallback((next) => {
@@ -200,8 +200,10 @@ export default function Ideas({ ideas, setIdeas, participants, me, call, onError
         <IdeaDialog
           key={activeIdea.id}
           idea={activeIdea}
+          messages={messages}
+          updateMessages={updateMessages}
           participants={stableParticipants}
-          {...{ me, call, run, saved, removed, promoted }}
+          {...{ me, call, run, onError, saved, removed, promoted }}
           onClose={() => setOpened(null)}
         />
       )}
@@ -245,7 +247,7 @@ function NewIdeaDialog({ onClose, onCreate }) {
 // IdeaDialog shows one idea: its body (editable), who added it, its
 // discussion, and Move to backlog. It renders whatever the live list holds,
 // so other people's changes show up here.
-function IdeaDialog({ idea, participants, me, call, run, saved, removed, promoted, onClose }) {
+function IdeaDialog({ idea, messages, updateMessages, participants, me, call, run, onError, saved, removed, promoted, onClose }) {
   const path = `/ideas/${idea.id}`;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -332,7 +334,20 @@ function IdeaDialog({ idea, participants, me, call, run, saved, removed, promote
           Delete
         </Button>
       </div>
-      <Comments key={path} item={idea} path={path} participants={participants} me={me} call={call} run={run} title="Discussion" />
+      <ItemThread
+        key={path}
+        item={idea}
+        path={path}
+        kind="idea"
+        title="Discussion"
+        messages={messages}
+        updateMessages={updateMessages}
+        participants={participants}
+        me={me}
+        call={call}
+        run={run}
+        onError={onError}
+      />
     </Dialog>
   );
 }

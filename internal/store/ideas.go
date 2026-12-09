@@ -1,10 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -66,7 +68,8 @@ type IdeaPromotion struct {
 const ideaCols = `id, workspace_id, title, body, status, created_by, created_at, updated_at, promoted_item_id,
 	CASE WHEN promoted_item_id IS NOT NULL THEN COALESCE((SELECT i.number FROM items i WHERE i.id = ideas.promoted_item_id), promoted_item_id) END,
 	promoted_by, promoted_at,
-	(SELECT COUNT(*) FROM idea_comments c WHERE c.idea_id = ideas.id)`
+	(SELECT COUNT(*) FROM idea_comments c WHERE c.idea_id = ideas.id) +
+	(SELECT COUNT(*) FROM messages m WHERE m.workspace_id = ideas.workspace_id AND (m.idea_id = ideas.id OR (ideas.promoted_item_id IS NOT NULL AND m.item_id = ideas.promoted_item_id)))`
 
 func scanIdea(row interface{ Scan(...any) error }) (*Idea, error) {
 	var d Idea
@@ -222,12 +225,19 @@ func (s *Store) UpdateIdea(ctx context.Context, actor *Participant, id int64, p 
 	return d, evs, nil
 }
 
-// DeleteIdea removes an idea and its discussion and records idea.deleted.
+// DeleteIdea removes an idea and its legacy discussion, unlinks any chat
+// messages from the idea (keeping the messages), and records idea.deleted.
 // A backlog item it was promoted to stays.
 func (s *Store) DeleteIdea(ctx context.Context, actor *Participant, id int64) ([]Event, error) {
 	return s.tx(ctx, func(t *tx, log *eventLog) error {
 		d, err := getIdea(t, actor.WorkspaceID, id)
 		if err != nil {
+			return err
+		}
+		if err := unlinkIdeaMessages(t, log, actor, d.ID); err != nil {
+			return err
+		}
+		if _, err := t.Exec(`DELETE FROM topic_reads WHERE topic_key = ?`, ideaTopicKey(d.ID)); err != nil {
 			return err
 		}
 		if _, err := t.Exec(`DELETE FROM idea_comments WHERE idea_id = ?`, d.ID); err != nil {
@@ -240,11 +250,34 @@ func (s *Store) DeleteIdea(ctx context.Context, actor *Participant, id int64) ([
 	})
 }
 
+// unlinkIdeaMessages keeps the chat messages about a deleted idea, no longer
+// tied to it, recording a message.updated event for each.
+func unlinkIdeaMessages(t *tx, log *eventLog, actor *Participant, ideaID int64) error {
+	rows, err := t.Query(selectMessages+` WHERE m.workspace_id = ? AND m.idea_id = ? ORDER BY m.id`, actor.WorkspaceID, ideaID)
+	msgs, err := scanMessages(rows, err)
+	if err != nil || len(msgs) == 0 {
+		return err
+	}
+	if _, err := t.Exec(`UPDATE messages SET idea_id = NULL WHERE workspace_id = ? AND idea_id = ?`, actor.WorkspaceID, ideaID); err != nil {
+		return err
+	}
+	for _, m := range msgs {
+		m.IdeaID, m.Idea = nil, nil
+		if err := log.add(actor.WorkspaceID, "message.updated", actor.ID, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // PromoteIdea moves an open idea to the backlog ("Move to backlog"): one
 // transaction adds a backlog item at position (<= 0: bottom) with the
 // idea's title, and a body made of the idea's body, a reference back to
-// the idea, and its discussion so far; then marks the idea promoted to that
-// item. It records backlog.added and idea.promoted.
+// the idea, and any legacy idea_comments; attaches the idea's chat thread
+// messages to the new backlog item so the conversation stays one thread;
+// carries over per-topic read markers; and marks the idea promoted to that
+// item. It records backlog.added, message.updated (for migrated thread
+// messages), and idea.promoted.
 func (s *Store) PromoteIdea(ctx context.Context, actor *Participant, id int64, position int) (*IdeaPromotion, []Event, error) {
 	var out IdeaPromotion
 	evs, err := s.tx(ctx, func(t *tx, log *eventLog) error {
@@ -259,11 +292,11 @@ func (s *Store) PromoteIdea(ctx context.Context, actor *Participant, id int64, p
 			}
 			return fmt.Errorf("%w: idea %d was already moved to the backlog as #%d", ErrConflict, d.ID, num)
 		}
-		comments, err := listIdeaComments(t, actor.WorkspaceID, d.ID)
+		legacyComments, err := listLegacyIdeaComments(t, actor.WorkspaceID, d.ID)
 		if err != nil {
 			return err
 		}
-		body, err := promotedBody(t, actor.WorkspaceID, d, comments)
+		body, err := promotedBody(t, actor.WorkspaceID, d, legacyComments)
 		if err != nil {
 			return err
 		}
@@ -272,6 +305,36 @@ func (s *Store) PromoteIdea(ctx context.Context, actor *Participant, id int64, p
 		}
 		if _, err := t.Exec(`UPDATE ideas SET status = ?, promoted_item_id = ?, promoted_by = ?, promoted_at = ?, updated_at = ? WHERE id = ?`,
 			IdeaPromoted, out.Item.ID, actor.ID, log.now, log.now, d.ID); err != nil {
+			return err
+		}
+		// Keep the idea's chat thread as the backlog item's thread (#423).
+		if _, err := t.Exec(`UPDATE messages SET item_id = ? WHERE workspace_id = ? AND idea_id = ? AND item_id IS NULL`,
+			out.Item.ID, actor.WorkspaceID, d.ID); err != nil {
+			return err
+		}
+		// Carry over per-topic read markers from the idea topic to the item topic.
+		if _, err := t.Exec(`INSERT INTO topic_reads (participant_id, topic_key, read_up_to)
+			SELECT participant_id, ?, read_up_to FROM topic_reads WHERE topic_key = ?
+			ON CONFLICT (participant_id, topic_key) DO UPDATE SET read_up_to = CASE
+				WHEN excluded.read_up_to > topic_reads.read_up_to THEN excluded.read_up_to
+				ELSE topic_reads.read_up_to
+			END`, itemTopicKey(out.Item.ID), ideaTopicKey(d.ID)); err != nil {
+			return err
+		}
+		msgRows, err := t.Query(selectMessages+` WHERE m.workspace_id = ? AND m.idea_id = ? ORDER BY m.id`, actor.WorkspaceID, d.ID)
+		migrated, err := scanMessages(msgRows, err)
+		if err != nil {
+			return err
+		}
+		if err := attachDetails(t.Query, actor.WorkspaceID, migrated); err != nil {
+			return err
+		}
+		for _, m := range migrated {
+			if err := log.add(actor.WorkspaceID, "message.updated", actor.ID, m); err != nil {
+				return err
+			}
+		}
+		if out.Item, err = getItemByID(t, actor.WorkspaceID, out.Item.ID); err != nil {
 			return err
 		}
 		if out.Idea, err = getIdea(t, actor.WorkspaceID, d.ID); err != nil {
@@ -315,7 +378,7 @@ func promotedBody(t *tx, wsID string, d *Idea, comments []IdeaComment) (string, 
 	return strings.TrimRight(b.String(), "\n"), nil
 }
 
-// ---- Discussion ----
+// ---- Discussion (unified with chat threads, #423) ----
 
 const ideaCommentCols = `id, idea_id, workspace_id, author_id, body, created_at`
 
@@ -330,8 +393,8 @@ func scanIdeaComment(row interface{ Scan(...any) error }) (*IdeaComment, error) 
 	return &c, nil
 }
 
-func listIdeaComments(t *tx, wsID string, ideaID int64) ([]IdeaComment, error) {
-	rows, err := t.Query(`SELECT `+ideaCommentCols+` FROM idea_comments WHERE workspace_id = ? AND idea_id = ? ORDER BY id`, wsID, ideaID)
+func listLegacyIdeaComments(t *tx, wsID string, ideaID int64) ([]IdeaComment, error) {
+	rows, err := t.Query(`SELECT `+ideaCommentCols+` FROM idea_comments WHERE workspace_id = ? AND idea_id = ? ORDER BY created_at, id`, wsID, ideaID)
 	if err != nil {
 		return nil, err
 	}
@@ -347,57 +410,200 @@ func listIdeaComments(t *tx, wsID string, ideaID int64) ([]IdeaComment, error) {
 	return out, rows.Err()
 }
 
-// ListIdeaComments returns an idea's discussion, oldest first.
-func (s *Store) ListIdeaComments(ctx context.Context, wsID string, ideaID int64) ([]IdeaComment, error) {
-	var out []IdeaComment
+// ListIdeaComments returns an idea's unified thread, oldest first: any
+// historical legacy rows from idea_comments (marked Legacy: true) merged
+// chronologically with the chat messages tied to the idea (and its promoted
+// backlog item, if any), with reactions and actions.
+func (s *Store) ListIdeaComments(ctx context.Context, wsID string, ideaID int64) ([]Message, error) {
+	var out []Message
 	err := s.readIdeas(ctx, func(t *tx) error {
-		if _, err := getIdea(t, wsID, ideaID); err != nil {
+		d, err := getIdea(t, wsID, ideaID)
+		if err != nil {
 			return err
 		}
-		var err error
-		out, err = listIdeaComments(t, wsID, ideaID)
-		return err
+		aboutIdea := &MessageIdea{ID: d.ID, Title: d.Title, Status: d.Status, CreatedBy: d.CreatedBy}
+		legacyComments, err := listLegacyIdeaComments(t, wsID, d.ID)
+		if err != nil {
+			return err
+		}
+		legacy := make([]Message, 0, len(legacyComments))
+		for _, c := range legacyComments {
+			idCopy := d.ID
+			legacy = append(legacy, Message{
+				ID:          c.ID,
+				WorkspaceID: c.WorkspaceID,
+				AuthorID:    c.AuthorID,
+				Body:        c.Body,
+				CreatedAt:   c.CreatedAt,
+				IdeaID:      &idCopy,
+				Idea:        aboutIdea,
+				Legacy:      true,
+			})
+		}
+
+		var msgRows *sql.Rows
+		if d.PromotedItemID != nil {
+			msgRows, err = t.Query(selectMessages+` WHERE m.workspace_id = ? AND (m.idea_id = ? OR m.item_id = ?) ORDER BY m.created_at, m.id`, wsID, d.ID, *d.PromotedItemID)
+		} else {
+			msgRows, err = t.Query(selectMessages+` WHERE m.workspace_id = ? AND m.idea_id = ? ORDER BY m.created_at, m.id`, wsID, d.ID)
+		}
+		msgs, err := scanMessages(msgRows, err)
+		if err != nil {
+			return err
+		}
+		if err := attachDetails(t.Query, wsID, msgs); err != nil {
+			return err
+		}
+
+		out = make([]Message, 0, len(legacy)+len(msgs))
+		out = append(out, legacy...)
+		out = append(out, msgs...)
+		slices.SortStableFunc(out, func(a, b Message) int {
+			if c := cmp.Compare(a.CreatedAt, b.CreatedAt); c != 0 {
+				return c
+			}
+			if a.Legacy != b.Legacy {
+				if a.Legacy {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Compare(a.ID, b.ID)
+		})
+		return nil
 	})
 	return out, err
 }
 
-// AddIdeaComment adds a comment to an idea's discussion and records
-// idea.commented. Promoted ideas can still be discussed.
-func (s *Store) AddIdeaComment(ctx context.Context, actor *Participant, ideaID int64, body string) (*IdeaComment, []Event, error) {
+// AddIdeaComment posts a comment on an idea into its unified chat thread
+// (creating a root message if none exists yet, or replying in the existing
+// thread) and records message.created (#423). Promoted ideas can still be
+// discussed and stay linked to their backlog item's thread.
+func (s *Store) AddIdeaComment(ctx context.Context, actor *Participant, ideaID int64, body string) (*Message, []Event, error) {
+	return s.PostIdeaComment(ctx, actor, ideaID, body, false)
+}
+
+// PostIdeaComment posts a comment on an idea into its unified chat thread,
+// optionally asking the @mentioned participants to act (#423).
+func (s *Store) PostIdeaComment(ctx context.Context, actor *Participant, ideaID int64, body string, actionRequired bool) (*Message, []Event, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, nil, fmt.Errorf("%w: comment body is required", ErrInvalid)
 	}
-	var c *IdeaComment
+	var m *Message
 	evs, err := s.tx(ctx, func(t *tx, log *eventLog) error {
-		if _, err := getIdea(t, actor.WorkspaceID, ideaID); err != nil {
-			return err
-		}
-		c = &IdeaComment{IdeaID: ideaID, WorkspaceID: actor.WorkspaceID, AuthorID: actor.ID, Body: body, CreatedAt: log.now}
-		id, err := t.insert(`INSERT INTO idea_comments (idea_id, workspace_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)`, "id",
-			c.IdeaID, c.WorkspaceID, c.AuthorID, c.Body, c.CreatedAt)
-		if err != nil {
-			return err
-		}
-		c.ID = id
 		d, err := getIdea(t, actor.WorkspaceID, ideaID)
 		if err != nil {
 			return err
 		}
-		return log.add(actor.WorkspaceID, "idea.commented", actor.ID, IdeaCommentEvent{Comment: c, Idea: d})
+		var resolvedItemID *int64
+		var itemNum int64
+		var aboutItem *MessageItem
+		if d.PromotedItemID != nil {
+			if it, err := getItemByID(t, actor.WorkspaceID, *d.PromotedItemID); err == nil {
+				resolvedItemID = &it.ID
+				itemNum = it.DisplayNumber()
+				aboutItem = &MessageItem{ID: it.ID, Number: itemNum, Title: it.Title, Status: it.Status, AssigneeID: it.AssigneeID}
+			}
+		}
+
+		var rootID int64
+		var parentID *int64
+		if resolvedItemID != nil {
+			err = t.QueryRow(`SELECT id FROM messages WHERE workspace_id = ? AND (idea_id = ? OR item_id = ?) AND parent_id IS NULL ORDER BY id ASC LIMIT 1`,
+				actor.WorkspaceID, d.ID, *resolvedItemID).Scan(&rootID)
+		} else {
+			err = t.QueryRow(`SELECT id FROM messages WHERE workspace_id = ? AND idea_id = ? AND parent_id IS NULL ORDER BY id ASC LIMIT 1`,
+				actor.WorkspaceID, d.ID).Scan(&rootID)
+		}
+		if err == nil {
+			parentID = &rootID
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
+		idCopy := d.ID
+		aboutIdea := &MessageIdea{ID: d.ID, Title: d.Title, Status: d.Status, CreatedBy: d.CreatedBy}
+		id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, created_at, item_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?)`, "id",
+			actor.WorkspaceID, actor.ID, parentID, body, log.now, resolvedItemID, idCopy)
+		if err != nil {
+			return err
+		}
+		m = &Message{
+			ID:          id,
+			WorkspaceID: actor.WorkspaceID,
+			AuthorID:    actor.ID,
+			ParentID:    parentID,
+			Body:        body,
+			CreatedAt:   log.now,
+			ItemID:      resolvedItemID,
+			ItemNumber:  itemNum,
+			Item:        aboutItem,
+			IdeaID:      &idCopy,
+			Idea:        aboutIdea,
+		}
+		if actionRequired {
+			if err := addActions(t, m); err != nil {
+				return err
+			}
+		}
+		if parentID != nil {
+			if err := markDoneIfAsked(t, actor, *parentID, log.now); err != nil {
+				return err
+			}
+		}
+		return log.add(actor.WorkspaceID, "message.created", actor.ID, m)
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return c, evs, nil
+	return m, evs, nil
 }
 
-// DeleteIdeaComment deletes a comment from an idea's discussion and
-// records idea.comment_deleted. Only its author may delete it.
+// DeleteIdeaComment deletes an idea's comment (either a chat message tied to
+// the idea or a legacy idea_comments row). Only its author may delete it.
 func (s *Store) DeleteIdeaComment(ctx context.Context, actor *Participant, ideaID, commentID int64) ([]Event, error) {
+	return s.deleteIdeaComment(ctx, actor, ideaID, commentID, false)
+}
+
+// DeleteLegacyIdeaComment deletes a historical row from idea_comments directly,
+// disambiguating when an idea has both a legacy comment and a chat message
+// sharing the same numeric ID.
+func (s *Store) DeleteLegacyIdeaComment(ctx context.Context, actor *Participant, ideaID, commentID int64) ([]Event, error) {
+	return s.deleteIdeaComment(ctx, actor, ideaID, commentID, true)
+}
+
+func (s *Store) deleteIdeaComment(ctx context.Context, actor *Participant, ideaID, commentID int64, legacyOnly bool) ([]Event, error) {
 	return s.tx(ctx, func(t *tx, log *eventLog) error {
+		d, err := getIdea(t, actor.WorkspaceID, ideaID)
+		if err != nil {
+			return fmt.Errorf("comment %d on idea %d: %w", commentID, ideaID, ErrNotFound)
+		}
+		if !legacyOnly {
+			var row *sql.Row
+			if d.PromotedItemID != nil {
+				row = t.QueryRow(selectMessages+` WHERE m.workspace_id = ? AND (m.idea_id = ? OR m.item_id = ?) AND m.id = ?`,
+					actor.WorkspaceID, d.ID, *d.PromotedItemID, commentID)
+			} else {
+				row = t.QueryRow(selectMessages+` WHERE m.workspace_id = ? AND m.idea_id = ? AND m.id = ?`,
+					actor.WorkspaceID, d.ID, commentID)
+			}
+			m, err := scanMessage(row)
+			if err == nil {
+				if m.AuthorID != actor.ID {
+					return fmt.Errorf("%w: only the author can delete a comment", ErrForbidden)
+				}
+				if err := deleteItemMessage(t, log, actor, m); err != nil {
+					return err
+				}
+				return log.add(actor.WorkspaceID, "message.deleted", actor.ID, m)
+			}
+			if !errors.Is(err, ErrNotFound) {
+				return err
+			}
+		}
 		c, err := scanIdeaComment(t.QueryRow(`SELECT `+ideaCommentCols+` FROM idea_comments WHERE workspace_id = ? AND idea_id = ? AND id = ?`,
-			actor.WorkspaceID, ideaID, commentID))
+			actor.WorkspaceID, d.ID, commentID))
 		if errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("comment %d on idea %d: %w", commentID, ideaID, ErrNotFound)
 		}
@@ -410,7 +616,7 @@ func (s *Store) DeleteIdeaComment(ctx context.Context, actor *Participant, ideaI
 		if _, err := t.Exec(`DELETE FROM idea_comments WHERE id = ?`, c.ID); err != nil {
 			return err
 		}
-		d, err := getIdea(t, actor.WorkspaceID, ideaID)
+		d, err = getIdea(t, actor.WorkspaceID, d.ID)
 		if err != nil {
 			return err
 		}
