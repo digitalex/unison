@@ -27,6 +27,7 @@ let RecurringModule;
 let FeedbackModule;
 let TodosModule;
 let MentionModule;
+let AppThemeModule;
 
 function collectSourceFiles(dir) {
   const out = [];
@@ -67,6 +68,7 @@ before(async () => {
   FeedbackModule = await vite.ssrLoadModule("/src/Feedback.jsx");
   TodosModule = await vite.ssrLoadModule("/src/Todos.jsx");
   MentionModule = await vite.ssrLoadModule("/src/mentions.jsx");
+  AppThemeModule = await vite.ssrLoadModule("/src/ui/AppTheme.jsx");
 });
 
 after(async () => {
@@ -729,4 +731,18 @@ test("deep links for threads, schedules, feedback, todos, and custom sections", 
   );
   assert.ok(todosHtml.includes('id="todo-5"'));
   assert.ok(todosHtml.includes('aria-label="Copy link to TODO #5"'));
+});
+
+test("AppTheme renders GraphicalProvider with resolved colorMode and theme.css maps data-color-mode", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(AppThemeModule.default, null, React.createElement("span", null, "themed")),
+  );
+  assert.ok(html.includes('class="graphical-theme"'));
+  assert.ok(html.includes('data-color-mode="light"'));
+  assert.ok(html.includes("themed"));
+
+  const css = fs.readFileSync(path.join(srcRoot, "theme.css"), "utf8");
+  assert.ok(css.includes(':root[data-color-mode="light"]'));
+  assert.ok(css.includes(':root[data-color-mode="dark"]'));
+  assert.ok(css.includes('[data-color-mode="dark"] .shot-dark'));
 });
