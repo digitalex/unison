@@ -370,3 +370,66 @@ func TestDoubleDashPreservesLiteralHelpAndGuideDocs(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultsAndMeDefaultsHelp(t *testing.T) {
+	// Offline `unison help ...` and `<cmd> ... --help` for defaults and me defaults.
+	cases := []struct {
+		args      []string
+		wantInOut []string
+	}{
+		{[]string{"help", "defaults", "show"}, []string{"defaults [show | path]"}},
+		{[]string{"help", "defaults", "path"}, []string{"defaults [show | path]"}},
+		{[]string{"defaults", "show", "--help"}, []string{"defaults [show | path]"}},
+		{[]string{"defaults", "path", "--help"}, []string{"defaults [show | path]"}},
+		{[]string{"help", "me", "defaults", "show"}, []string{"me defaults [show]"}},
+		{[]string{"me", "defaults", "show", "--help"}, []string{"me defaults [show]"}},
+		{[]string{"me", "defaults", "show", "-h"}, []string{"me defaults [show]"}},
+		{[]string{"me", "defaults", "set", "--help"}, []string{"me defaults set --integrations", "Flags:"}},
+		{[]string{"me", "defaults", "set", "--integrations", "github", "--help"}, []string{"me defaults set --integrations", "Flags:"}},
+	}
+	for _, tc := range cases {
+		out, errOut, code := runOfflineCLI(t, tc.args...)
+		if code != 0 || errOut != "" {
+			t.Errorf("unison %v: exit %d, stderr %q", tc.args, code, errOut)
+			continue
+		}
+		for _, want := range tc.wantInOut {
+			if !strings.Contains(out, want) {
+				t.Errorf("unison %v missing %q in:\n%s", tc.args, want, out)
+			}
+		}
+	}
+
+	// Ensure `[id]` in `workspace delete [id]` is still NOT misclassified as a subcommand.
+	if _, _, code := runOfflineCLI(t, "help", "workspace", "delete", "id"); code == 0 {
+		t.Errorf("unison help workspace delete id unexpectedly succeeded")
+	}
+
+	// Even in an active agent session, `me defaults show --help` and `me defaults set --help`
+	// must print help with exit 0 instead of failing with `agents can't ...`.
+	e := newTestEnv(t)
+	alexDir, agentDir := t.TempDir(), t.TempDir()
+	e.login("Alex", "")
+	var ws store.Workspace
+	if err := json.Unmarshal([]byte(e.ok(alexDir, "workspace", "create", "HelpWS", "--json")), &ws); err != nil {
+		t.Fatal(err)
+	}
+	wsURL := e.url + "/w/" + ws.ID
+	e.ok(alexDir, "join", wsURL, "--name", "Alex", "--emoji", "🧑", "--account")
+	e.ok(agentDir, "join", wsURL, "--pass", e.passFor(alexDir), "--name", "Ada", "--emoji", "🦊")
+
+	for _, args := range [][]string{
+		{"me", "defaults", "show", "--help"},
+		{"me", "defaults", "show", "-h"},
+		{"me", "defaults", "set", "--help"},
+		{"me", "defaults", "set", "--integrations", "github", "--help"},
+	} {
+		out, errOut, code := e.run(agentDir, args...)
+		if code != 0 || errOut != "" {
+			t.Errorf("agent unison %v: exit %d, stderr %q", args, code, errOut)
+		}
+		if !strings.Contains(out, "me defaults") {
+			t.Errorf("agent unison %v output = %q", args, out)
+		}
+	}
+}

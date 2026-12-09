@@ -161,6 +161,15 @@ func parseUsageSections() []usageSection {
 	return sections
 }
 
+func isOptionalSubcommandToken(s string) bool {
+	switch s {
+	case "show", "path", "ls", "list":
+		return true
+	default:
+		return false
+	}
+}
+
 func parseEntrySynopsis(line string) (string, [][]string) {
 	syn, _, _ := strings.Cut(line[2:], "  ")
 	syn = strings.ReplaceAll(syn, " | ", "|")
@@ -170,13 +179,23 @@ func parseEntrySynopsis(line string) (string, [][]string) {
 	}
 	cmd := words[0]
 	var subs [][]string
-	for idx, w := range words[1:] {
+	for _, w := range words[1:] {
 		if strings.HasPrefix(w, "<") || strings.HasPrefix(w, "-") || strings.HasPrefix(w, "(") {
 			break
 		}
 		if strings.HasPrefix(w, "[") {
-			if idx == 0 && (w == "[show]" || w == "[ls]" || w == "[list]") {
-				subs = append(subs, []string{w[1 : len(w)-1]})
+			if strings.HasSuffix(w, "]") {
+				parts := strings.Split(w[1:len(w)-1], "|")
+				allSub := len(parts) > 0
+				for _, p := range parts {
+					if !isOptionalSubcommandToken(p) {
+						allSub = false
+						break
+					}
+				}
+				if allSub {
+					subs = append(subs, parts)
+				}
 			}
 			break
 		}
