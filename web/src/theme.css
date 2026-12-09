@@ -3534,6 +3534,70 @@ html.reordering * {
   color: var(--text-muted);
 }
 
+.earlier-runs-toggle {
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-xs);
+}
+
+.earlier-runs-toggle:hover {
+  color: var(--text);
+  border-color: var(--border-strong, var(--border));
+}
+
+.item-earlier {
+  padding-left: var(--space-l);
+  opacity: 0.88;
+}
+
+.kcard.item-earlier {
+  padding-left: var(--space-m);
+  margin-left: var(--space-s);
+}
+
+.kanban-done-recurring {
+  margin-top: var(--space-s);
+  padding-top: var(--space-s);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.kanban-done-recurring-head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xxs) var(--space-xs);
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kanban-done-recurring-head:hover {
+  color: var(--text);
+}
+
+.kanban-done-recurring-head .lucide {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.kanban-done-recurring-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
 .kanban-add .lucide {
   width: 14px;
   height: 14px;
