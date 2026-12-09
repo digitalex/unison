@@ -1,6 +1,7 @@
-import { memo, useState } from "react";
-import { GitPullRequest, GripVertical, MessageSquare, Plus } from "lucide-react";
+import { Fragment, memo, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, GitPullRequest, GripVertical, MessageSquare, Plus } from "lucide-react";
 import { blockerLabel, blockerTitle, blockersOf, groupOf, itemNum, meta, name, prLabel } from "./backlogFormat.js";
+import { isDoneRecurringExpanded, partitionDoneItems } from "./doneRecurring.js";
 import { RecurringMarker } from "./Recurring.jsx";
 import Button from "./ui/Button.jsx";
 
@@ -8,32 +9,42 @@ import Button from "./ui/Button.jsx";
 // columns of cards. The same items and actions as the list: cards open the
 // item dialog, open cards can be claimed, and queued cards reorder within
 // their column (the list's useReorder, passed in as reorder). Done shows the
-// last DONE_RECENT closed items unless expanded.
+// last DONE_RECENT closed regular items unless expanded, followed by a
+// collapsible Done (recurring) sub-section for grouped routine runs (#415).
 const DONE_RECENT = 10;
 
-export default function Kanban({ groups, done, pending, sectionLabel = "Backlog", isFiltering = false, participants, me, repos, run, reorder, canReorder = true, hintId, created, onOpen, onAdd }) {
+export default function Kanban({ groups, done, sort = "priority", pending, sectionLabel = "Backlog", isFiltering = false, participants, me, repos, run, reorder, canReorder = true, hintId, created, onOpen, onAdd }) {
   const [allDone, setAllDone] = useState(false);
-  const shownDone = isFiltering || allDone ? done : done.slice(0, DONE_RECENT);
-  const cards = (status, list) =>
-    reorder.arrange(status, list).map((it) => (
-      <KanbanCard
-        key={it.id}
-        item={it}
-        list={list}
-        highlight={created === it.id}
-        participants={participants}
-        me={me}
-        repos={repos}
-        run={run}
-        canReorder={canReorder}
-        dragClass={reorder.classesFor(it).join(" ")}
-        lifted={reorder.isLifted(it)}
-        onReorderPointerDown={reorder.pointerDown}
-        onReorderKeyDown={reorder.keyDown}
-        hintId={hintId}
-        onOpen={onOpen}
-      />
-    ));
+  const [recurringOpen, setRecurringOpen] = useState(false);
+  const [expandedSchedules, setExpandedSchedules] = useState({});
+  const { regularDone, recurringDone, recurringGroups } = useMemo(() => partitionDoneItems(done, sort), [done, sort]);
+  const shownDone = isFiltering || allDone ? regularDone : regularDone.slice(0, DONE_RECENT);
+  const showRecurringSection = recurringGroups.length > 0;
+  const recurringExpanded = isDoneRecurringExpanded(recurringOpen, isFiltering);
+  const toggleSchedule = (scheduleId) => setExpandedSchedules((prev) => ({ ...prev, [scheduleId]: !prev[scheduleId] }));
+
+  const renderCard = (status, it, list, extra = {}) => (
+    <KanbanCard
+      key={it.id}
+      item={it}
+      list={list}
+      highlight={created === it.id}
+      participants={participants}
+      me={me}
+      repos={repos}
+      run={run}
+      canReorder={canReorder}
+      dragClass={reorder.classesFor(it).join(" ")}
+      lifted={reorder.isLifted(it)}
+      onReorderPointerDown={reorder.pointerDown}
+      onReorderKeyDown={reorder.keyDown}
+      hintId={hintId}
+      onOpen={onOpen}
+      {...extra}
+    />
+  );
+  const cards = (status, list) => reorder.arrange(status, list).map((it) => renderCard(status, it, list));
+
   return (
     <div className="kanban">
       <Column status="open" label={sectionLabel} count={groups.open.length} add={!isFiltering ? <AddCard onAdd={onAdd} /> : null}>
@@ -51,13 +62,49 @@ export default function Kanban({ groups, done, pending, sectionLabel = "Backlog"
           <p className="kanban-empty">{isFiltering ? "No matching items." : "Nobody is working on anything."}</p>
         )}
       </Column>
-      <Column status="done" label="Done" count={done.length}>
+      <Column status="done" label="Done" count={regularDone.length}>
         {cards("done", shownDone)}
-        {shownDone.length === 0 && isFiltering && <p className="kanban-empty">No matching items.</p>}
-        {!isFiltering && done.length > DONE_RECENT && (
+        {shownDone.length === 0 && !showRecurringSection && isFiltering && <p className="kanban-empty">No matching items.</p>}
+        {!isFiltering && regularDone.length > DONE_RECENT && (
           <Button variant="ghost" className="kanban-more" aria-expanded={allDone} onClick={() => setAllDone(!allDone)}>
-            {allDone ? "Show recent" : `Show all ${done.length}`}
+            {allDone ? "Show recent" : `Show all ${regularDone.length}`}
           </Button>
+        )}
+        {showRecurringSection && (
+          <div className="kanban-done-recurring">
+            <button
+              type="button"
+              className="kanban-done-recurring-head"
+              aria-expanded={recurringExpanded}
+              onClick={() => setRecurringOpen((v) => !v)}
+            >
+              {recurringExpanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+              <span>Done (recurring)</span>
+              <span className="count">{recurringDone.length}</span>
+            </button>
+            {recurringExpanded && (
+              <div className="kanban-done-recurring-list">
+                {recurringGroups.map((g) => {
+                  const isOpen = isFiltering || Boolean(expandedSchedules[g.scheduleId]);
+                  return (
+                    <Fragment key={g.scheduleId}>
+                      {renderCard("done_recurring", g.latest, recurringDone, {
+                        earlierCount: g.earlier.length,
+                        earlierExpanded: isOpen,
+                        onToggleEarlier: g.earlier.length > 0 ? () => toggleSchedule(g.scheduleId) : null,
+                      })}
+                      {isOpen &&
+                        g.earlier.map((earlierItem) =>
+                          renderCard("done_recurring", earlierItem, recurringDone, {
+                            extraClass: "item-earlier",
+                          }),
+                        )}
+                    </Fragment>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         )}
       </Column>
     </div>
@@ -166,11 +213,15 @@ const KanbanCard = memo(function KanbanCard({
   run,
   canReorder = true,
   dragClass,
+  extraClass,
   lifted,
   onReorderPointerDown,
   onReorderKeyDown,
   hintId,
   onOpen,
+  earlierCount = 0,
+  earlierExpanded = false,
+  onToggleEarlier = null,
 }) {
   const num = itemNum(item);
   const queued = item.status !== "done";
@@ -179,6 +230,7 @@ const KanbanCard = memo(function KanbanCard({
   const canResume = item.status === "paused" && Boolean(me);
   const classes = ["item", "kcard", item.status];
   if (dragClass) classes.push(dragClass);
+  if (extraClass) classes.push(extraClass);
   if (highlight) classes.push("item-created");
   const open = (e) => {
     // Focus the title so closing the dialog returns focus to this card.
@@ -237,6 +289,19 @@ const KanbanCard = memo(function KanbanCard({
           {item.assignee_id && <span className="chip">{name(participants, item.assignee_id)}</span>}
         </span>
         <span className="kcard-counts">
+          {earlierCount > 0 && onToggleEarlier && (
+            <button
+              type="button"
+              className="chip earlier-runs-toggle"
+              aria-expanded={earlierExpanded}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleEarlier();
+              }}
+            >
+              {earlierExpanded ? `Hide ${earlierCount} earlier` : `+${earlierCount} earlier`}
+            </button>
+          )}
           {blockers.length > 0 && (
             <span className="chip blocker-chip" title={blockerTitle(blockers)}>
               {blockerLabel(blockers)}

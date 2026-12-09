@@ -16,6 +16,7 @@ import {
   useCollapsedGroups,
 } from "./backlogView.jsx";
 import Kanban from "./Kanban.jsx";
+import { partitionDoneItems } from "./doneRecurring.js";
 import { OPEN_ITEM } from "./nav.js";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import { RecurringMarker } from "./Recurring.jsx";
@@ -126,28 +127,29 @@ export default function Backlog({ section = null, sections = [], items, allItems
     return map;
   }, [todos]);
 
-  const rows = (groupKey, list) =>
-    reorder.arrange(groupKey, list).map((it) => (
-      <BacklogRow
-        key={it.id}
-        item={it}
-        waitingTodos={openTodosByItem.get(it.id)}
-        groupKey={groupKey}
-        list={list}
-        highlight={created === it.id}
-        participants={stableParticipants}
-        me={me}
-        run={run}
-        canReorder={canReorder}
-        dragClass={reorder.classesFor(it).join(" ")}
-        lifted={reorder.isLifted(it)}
-        onReorderPointerDown={reorder.pointerDown}
-        onReorderKeyDown={reorder.keyDown}
-        hintId={hintId}
-        repos={repos}
-        onOpen={openItem}
-      />
-    ));
+  const renderRow = (groupKey, it, list, extra = {}) => (
+    <BacklogRow
+      key={it.id}
+      item={it}
+      waitingTodos={openTodosByItem.get(it.id)}
+      groupKey={groupKey}
+      list={list}
+      highlight={created === it.id}
+      participants={stableParticipants}
+      me={me}
+      run={run}
+      canReorder={canReorder}
+      dragClass={reorder.classesFor(it).join(" ")}
+      lifted={reorder.isLifted(it)}
+      onReorderPointerDown={reorder.pointerDown}
+      onReorderKeyDown={reorder.keyDown}
+      hintId={hintId}
+      repos={repos}
+      onOpen={openItem}
+      {...extra}
+    />
+  );
+  const rows = (groupKey, list) => reorder.arrange(groupKey, list).map((it) => renderRow(groupKey, it, list));
   const create = async ({ title, body, assignee_id, section_id, choices, close_on_answer }) => {
     setCreating(false);
     const targetSectionId = section_id !== undefined ? Number(section_id) : section?.id || 0;
@@ -250,7 +252,7 @@ export default function Backlog({ section = null, sections = [], items, allItems
         ) : view === "kanban" ? (
           <Kanban
             groups={kanbanGroups}
-            {...{ done, me, repos, run, reorder, canReorder, hintId, created }}
+            {...{ done, sort, me, repos, run, reorder, canReorder, hintId, created }}
             isFiltering={isFiltering}
             sectionLabel={screenLabel}
             participants={stableParticipants}
@@ -261,12 +263,14 @@ export default function Backlog({ section = null, sections = [], items, allItems
         ) : usingSectionGroups ? (
           <SectionGroupList
             sectionView={sectionView}
+            sort={sort}
             pendingRows={pendingRows}
             isFiltering={isFiltering}
             participants={stableParticipants}
             isExpanded={effectiveIsExpanded}
             onToggle={effectiveToggleGroup}
             renderRows={rows}
+            renderRow={renderRow}
           />
         ) : (
           <StatusGroupList
@@ -274,12 +278,14 @@ export default function Backlog({ section = null, sections = [], items, allItems
             groups={groups}
             extraStatuses={extraStatuses}
             done={done}
+            sort={sort}
             pendingRows={statusPendingRows}
             isFiltering={isFiltering}
             participants={stableParticipants}
             isExpanded={effectiveIsExpanded}
             onToggle={effectiveToggleGroup}
             renderRows={rows}
+            renderRow={renderRow}
           />
         )}
       </div>
@@ -361,13 +367,68 @@ function ViewSwitch({ view, onChange }) {
   );
 }
 
-function StatusGroupList({ queued, groups, extraStatuses, done, pendingRows, isFiltering = false, participants, isExpanded, onToggle, renderRows }) {
+function DoneSections({ done, sort, isFiltering, isExpanded, onToggle, renderRows, renderRow }) {
+  const [expandedSchedules, setExpandedSchedules] = useState({});
+  const { regularDone, recurringDone, recurringGroups } = useMemo(() => partitionDoneItems(done, sort), [done, sort]);
+  const showDone = !isFiltering || regularDone.length > 0;
+  const doneExpanded = isExpanded("done");
+  const showRecurring = recurringGroups.length > 0;
+  const recurringExpanded = isExpanded("done_recurring");
+  const toggleSchedule = (scheduleId) => setExpandedSchedules((prev) => ({ ...prev, [scheduleId]: !prev[scheduleId] }));
+
+  return (
+    <>
+      {showDone && (
+        <>
+          <CollapsibleGroupHead
+            expanded={doneExpanded}
+            onToggle={() => onToggle("done")}
+            status="done"
+            label="Done"
+            count={regularDone.length}
+          />
+          {doneExpanded && renderRows("done", regularDone)}
+        </>
+      )}
+      {showRecurring && (
+        <>
+          <CollapsibleGroupHead
+            expanded={recurringExpanded}
+            onToggle={() => onToggle("done_recurring")}
+            status="done"
+            label="Done (recurring)"
+            count={recurringDone.length}
+          />
+          {recurringExpanded &&
+            recurringGroups.map((g) => {
+              const isOpen = isFiltering || Boolean(expandedSchedules[g.scheduleId]);
+              return (
+                <Fragment key={g.scheduleId}>
+                  {renderRow("done_recurring", g.latest, recurringDone, {
+                    earlierCount: g.earlier.length,
+                    earlierExpanded: isOpen,
+                    onToggleEarlier: g.earlier.length > 0 ? () => toggleSchedule(g.scheduleId) : null,
+                  })}
+                  {isOpen &&
+                    g.earlier.map((earlierItem) =>
+                      renderRow("done_recurring", earlierItem, recurringDone, {
+                        extraClass: "item-earlier",
+                      }),
+                    )}
+                </Fragment>
+              );
+            })}
+        </>
+      )}
+    </>
+  );
+}
+
+function StatusGroupList({ queued, groups, extraStatuses, done, sort, pendingRows, isFiltering = false, participants, isExpanded, onToggle, renderRows, renderRow }) {
   const showInProgress = !isFiltering || groups.in_progress.length > 0;
   const showOpen = !isFiltering || groups.open.length > 0 || pendingRows.length > 0;
-  const showDone = !isFiltering || done.length > 0;
   const inProgressOpen = isExpanded("in_progress");
   const openExpanded = isExpanded("open");
-  const doneExpanded = isExpanded("done");
   return (
     <>
       {showInProgress && (
@@ -422,26 +483,21 @@ function StatusGroupList({ queued, groups, extraStatuses, done, pendingRows, isF
         </>
       )}
 
-      {showDone && (
-        <>
-          <CollapsibleGroupHead
-            expanded={doneExpanded}
-            onToggle={() => onToggle("done")}
-            status="done"
-            label="Done"
-            count={done.length}
-          />
-          {doneExpanded && renderRows("done", done)}
-        </>
-      )}
+      <DoneSections
+        done={done}
+        sort={sort}
+        isFiltering={isFiltering}
+        isExpanded={isExpanded}
+        onToggle={onToggle}
+        renderRows={renderRows}
+        renderRow={renderRow}
+      />
     </>
   );
 }
 
-function SectionGroupList({ sectionView, pendingRows, isFiltering = false, participants, isExpanded, onToggle, renderRows }) {
+function SectionGroupList({ sectionView, sort, pendingRows, isFiltering = false, participants, isExpanded, onToggle, renderRows, renderRow }) {
   const { activeCount, sectionGroups, done } = sectionView;
-  const showDone = !isFiltering || done.length > 0;
-  const doneExpanded = isExpanded("done");
   return (
     <>
       {sectionGroups.map((group) => {
@@ -472,18 +528,15 @@ function SectionGroupList({ sectionView, pendingRows, isFiltering = false, parti
         );
       })}
 
-      {showDone && (
-        <>
-          <CollapsibleGroupHead
-            expanded={doneExpanded}
-            onToggle={() => onToggle("done")}
-            status="done"
-            label="Done"
-            count={done.length}
-          />
-          {doneExpanded && renderRows("done", done)}
-        </>
-      )}
+      <DoneSections
+        done={done}
+        sort={sort}
+        isFiltering={isFiltering}
+        isExpanded={isExpanded}
+        onToggle={onToggle}
+        renderRows={renderRows}
+        renderRow={renderRow}
+      />
     </>
   );
 }
@@ -517,11 +570,15 @@ const BacklogRow = memo(function BacklogRow({
   run,
   canReorder = true,
   dragClass,
+  extraClass,
   lifted,
   onReorderPointerDown,
   onReorderKeyDown,
   hintId,
   onOpen,
+  earlierCount = 0,
+  earlierExpanded = false,
+  onToggleEarlier = null,
 }) {
   const num = itemNum(item);
   const queued = item.status !== "done";
@@ -530,6 +587,7 @@ const BacklogRow = memo(function BacklogRow({
   const canResume = item.status === "paused" && Boolean(me);
   const classes = ["item", item.status];
   if (dragClass) classes.push(dragClass);
+  if (extraClass) classes.push(extraClass);
   if (highlight) classes.push("item-created");
   const open = (e) => {
     // Focus the title so closing the dialog returns focus to this row.
@@ -593,6 +651,19 @@ const BacklogRow = memo(function BacklogRow({
           </>
         ) : (
           <>
+            {earlierCount > 0 && onToggleEarlier && (
+              <button
+                type="button"
+                className="chip earlier-runs-toggle"
+                aria-expanded={earlierExpanded}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleEarlier();
+                }}
+              >
+                {earlierExpanded ? `Hide ${earlierCount} earlier` : `+${earlierCount} earlier`}
+              </button>
+            )}
             <span className="item-reporter">by {name(participants, item.created_by)}</span>
             {item.assignee_id && <span className="chip">{name(participants, item.assignee_id)}</span>}
             {item.comment_count > 0 && (
