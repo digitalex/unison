@@ -891,6 +891,7 @@ func (s *Server) listBacklog(w http.ResponseWriter, r *http.Request) {
 	}
 	list, evs, err := s.store.ListBacklogSection(r.Context(), r.PathValue("ws"), q.Get("status"), q.Get("section"))
 	if err == nil {
+		list = store.FilterBacklogItems(list, q.Get("q"))
 		err = store.SortBacklogItems(list, sortBy)
 	}
 	s.respond(w, http.StatusOK, list, evs, err)
