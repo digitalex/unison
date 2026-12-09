@@ -313,13 +313,14 @@ and promote to backlog):
   feedback delete|rm <id>            delete a feedback report
   feedback enable | disable          turn Send feedback & triage on or off
 
-Routines / Recurring tasks (timed runs come due at 00:00 server time, or hourly
-at the top of every hour, and are added to the top of the backlog; --on-demand
+Routines / Recurring tasks (daily/weekly runs come due at an optional Pacific
+time, default 00:00 PT; hourly runs at the top of every hour; --on-demand
 routines run manually via schedule run):
   schedule [list]                    the workspace's routines and recurring tasks
-  schedule add <title> (--hourly | --daily | --weekly DAY | --on-demand) [--body B]
-                                     DAY is mon, tue, … sun
-  schedule edit <id> [--title T] [--body B] [--hourly | --daily | --weekly DAY | --on-demand]
+  schedule add <title> (--hourly | --daily | --weekly DAY | --on-demand) [--at HH:MM] [--body B]
+                                     DAY is mon, tue, … sun; --at is 24h Pacific time
+  schedule edit <id> [--title T] [--body B] [--hourly | --daily | --weekly DAY | --on-demand] [--at HH:MM]
+                                     --at "" resets back to midnight (00:00)
   schedule run <id>                  run it now, as if it were due (any next
                                      scheduled run stays)
   schedule remove <id>               (items it already added stay)
@@ -1126,6 +1127,9 @@ func scheduleLine(sc store.Schedule) string {
 	if sc.Cadence == store.CadenceWeekly {
 		cadence = "weekly on " + sc.Weekday
 	}
+	if sc.TimeOfDay != "" && sc.TimeOfDay != "00:00" {
+		cadence += " at " + sc.TimeOfDay + " PST"
+	}
 	return fmt.Sprintf("%-3d %s (%s; next %s)", sc.ID, sc.Title, cadence, time.UnixMilli(sc.NextDueAt).Format("Mon Jan 2 15:04"))
 }
 
@@ -1142,7 +1146,7 @@ func (a *app) schedule(args []string) error {
 		sub = "list"
 	case "add", "edit", "run", "remove", "rm":
 	default:
-		return fmt.Errorf("%w: schedule [list] | add <title> (--hourly | --daily | --weekly DAY | --on-demand) [--body B] | edit <id> … | run <id> | remove <id>", errUsage)
+		return fmt.Errorf("%w: schedule [list] | add <title> (--hourly | --daily | --weekly DAY | --on-demand) [--at HH:MM] [--body B] | edit <id> … | run <id> | remove <id>", errUsage)
 	}
 	fs := flag.NewFlagSet("schedule "+sub, flag.ContinueOnError)
 	patch := map[string]any{}
@@ -1170,6 +1174,10 @@ func (a *app) schedule(args []string) error {
 		fs.BoolFunc("on-demand", "manual routine triggered on demand via schedule run", func(string) error {
 			cadenceFlags++
 			patch["cadence"] = store.CadenceOnDemand
+			return nil
+		})
+		fs.Func("at", `time of day in Pacific time (HH:MM, 24-hour; "" resets to midnight)`, func(v string) error {
+			patch["time_of_day"] = v
 			return nil
 		})
 	}

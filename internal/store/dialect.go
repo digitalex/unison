@@ -396,6 +396,8 @@ var addedColumns = []struct{ table, name, sqlite, pg string }{
 	{"workspaces", "instructions", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
 	{"workspaces", "instructions_path", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
 	{"workspaces", "instructions_updated_at", "INTEGER NOT NULL DEFAULT 0", "BIGINT NOT NULL DEFAULT 0"},
+	// Optional 24-hour Pacific time of day ("HH:MM") for daily/weekly schedules (#417).
+	{"schedules", "time_of_day", "TEXT", "TEXT"},
 }
 
 // addParticipantColumns adds addedColumns to databases created before them,
@@ -664,6 +666,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 	body TEXT NOT NULL DEFAULT '',
 	cadence TEXT NOT NULL,
 	weekday TEXT NOT NULL DEFAULT '',
+	time_of_day TEXT,
 	created_by INTEGER NOT NULL REFERENCES participants(id),
 	created_at INTEGER NOT NULL,
 	next_due_at INTEGER NOT NULL
@@ -1072,6 +1075,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 	body TEXT NOT NULL DEFAULT '',
 	cadence TEXT NOT NULL,
 	weekday TEXT NOT NULL DEFAULT '',
+	time_of_day TEXT,
 	created_by BIGINT NOT NULL REFERENCES participants(id),
 	created_at BIGINT NOT NULL,
 	next_due_at BIGINT NOT NULL
