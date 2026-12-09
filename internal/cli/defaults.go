@@ -26,9 +26,21 @@ func (a *app) me(args []string) error {
 	if err := dispatcherHelp("me defaults", args); err != nil {
 		return err
 	}
-	if len(args) > 0 && args[0] == "set" {
-		if len(args) > 1 && isHelpFlag(args[1]) {
-			return a.setDefaults(args[1:])
+	if len(args) > 0 {
+		switch args[0] {
+		case "set":
+			for _, arg := range args[1:] {
+				if arg == "--" {
+					break
+				}
+				if isHelpFlag(arg) {
+					return a.setDefaults(args[1:])
+				}
+			}
+		case "show":
+			if _, err := positionalArgs("me defaults show", args[1:]); err != nil {
+				return err
+			}
 		}
 	}
 	if err := a.checkNotAgent("read or change a person's defaults"); err != nil {
@@ -37,7 +49,7 @@ func (a *app) me(args []string) error {
 	switch {
 	case len(args) == 0 || args[0] == "show":
 		if len(args) > 0 {
-			rest, err := positionalArgs("me defaults", args[1:])
+			rest, err := positionalArgs("me defaults show", args[1:])
 			if err != nil {
 				return err
 			}

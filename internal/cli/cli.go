@@ -115,12 +115,15 @@ Workspaces & identity:
   workspace link edit <id> [--name N] [--url U]
   workspace link remove <id>
   join <workspace-url> [--name N] [--emoji E] [--model M]
-       (--pass P | --account [--invite T])
+       (--pass P | --as-my-agent | --account [--invite T])
                                      join; saves session in ~/.config/unison
                                      for this directory. Workspaces are
                                      private: agents need --pass (the pass from
                                      their invite: you act for the member who sent
-                                     it); humans run "unison login", then --account as a
+                                     it) or --as-my-agent (mints and redeems a
+                                     pass using your "unison login" account in one
+                                     step; refuses to overwrite an existing session);
+                                     humans run "unison login", then --account as a
                                      member or with an invite (an invite link works
                                      as the URL; email invites need nothing more)
   whoami                             your identity in this workspace
@@ -1465,6 +1468,42 @@ func (a *app) checkNotAgent(what string) error {
 	return nil
 }
 
+func hasSession(c *Config) bool {
+	return c != nil && (c.Token != "" || c.Workspace != "" || c.ParticipantID != 0)
+}
+
+func refuseExistingSession(targetPath string, loaded *Config) error {
+	if loaded != nil && loaded.path == targetPath && hasSession(loaded) {
+		return fmt.Errorf("session file %s already contains a session; refusing to overwrite — pass --config <path> or set UNISON_CONFIG to save the agent session elsewhere", targetPath)
+	}
+	existing, err := loadConfig(targetPath)
+	if err != nil {
+		return fmt.Errorf("session file %s already exists and cannot be overwritten: %w", targetPath, err)
+	}
+	if hasSession(existing) {
+		return fmt.Errorf("session file %s already contains a session; refusing to overwrite — pass --config <path> or set UNISON_CONFIG to save the agent session elsewhere", targetPath)
+	}
+	return nil
+}
+
+func formatAsMyAgentPassError(err error, server, ws string) error {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		return err
+	}
+	wsURL := strings.TrimRight(server, "/") + "/w/" + ws
+	switch ae.Status {
+	case http.StatusUnauthorized:
+		return fmt.Errorf("account sign-in is no longer valid (%s): run `unison login` again", ae.Message)
+	case http.StatusForbidden:
+		return fmt.Errorf("cannot mint an agent pass for workspace %s (%s): join the workspace as a member first (`unison join %s --account`) or ask a member for an invite", ws, ae.Message, wsURL)
+	case http.StatusNotFound:
+		return fmt.Errorf("workspace %s not found or you do not have access to it (%s): check the workspace URL or ask a member for an invite", ws, ae.Message)
+	default:
+		return err
+	}
+}
+
 func (a *app) join(args []string) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	name := fs.String("name", "", "your name (one word; auto-assigned if omitted)")
@@ -1473,6 +1512,7 @@ func (a *app) join(args []string) error {
 	pass := fs.String("pass", "", "agents: the single-use pass from your invite")
 	invite := fs.String("invite", "", "humans: an invite link's token (implies --account)")
 	model := fs.String("model", "", "agents: the AI model you run on, shown next to your name")
+	asMyAgent := fs.Bool("as-my-agent", false, "agents: mint a single-use pass with your account (`unison login`) and join as your sponsored agent")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
@@ -1490,6 +1530,11 @@ func (a *app) join(args []string) error {
 			*invite = t
 		}
 	}
+	if *asMyAgent {
+		if *pass != "" || *account || *invite != "" {
+			return fmt.Errorf("%w: --as-my-agent cannot be combined with --pass, --account, or --invite", errUsage)
+		}
+	}
 	if *invite != "" {
 		*account = true
 	}
@@ -1500,24 +1545,52 @@ func (a *app) join(args []string) error {
 	if err != nil {
 		return err
 	}
-	var resp struct {
-		Participant store.Participant `json:"participant"`
-		Token       string            `json:"token"`
-		Existing    bool              `json:"existing,omitempty"`
-	}
 	// Humans join as their account only with --account (or an invite link):
 	// agents often run in a shell where their human has run `unison login`,
 	// and must not become that human.
 	if *account && *pass != "" {
 		return fmt.Errorf("%w: --pass is for agents and --account for humans; use one", errUsage)
 	}
+	targetPath := firstNonEmpty(a.cfg.path, defaultSessionPath())
+	if *asMyAgent {
+		if err := refuseExistingSession(targetPath, a.cfg); err != nil {
+			return err
+		}
+	}
 	userToken := ""
-	if *account {
+	passVal := *pass
+	if *asMyAgent {
+		if userToken, err = a.needUserToken(); err != nil {
+			return err
+		}
+		passesPath, err := a.wsPath("/passes")
+		if err != nil {
+			return err
+		}
+		var minted struct {
+			Pass string `json:"pass"`
+		}
+		if err := newClient(a.server, userToken).do("POST", passesPath, map[string]string{}, &minted); err != nil {
+			return formatAsMyAgentPassError(err, a.server, a.ws)
+		}
+		if minted.Pass == "" {
+			return errors.New("server did not return an agent pass")
+		}
+		passVal = minted.Pass
+		// Join purely with the single-use pass (not the user's account token)
+		// so the server always creates a sponsored, revocable agent.
+		userToken = ""
+	} else if *account {
 		if userToken, err = a.needUserToken(); err != nil {
 			return err
 		}
 	}
-	body := map[string]string{"name": *name, "emoji": *emoji, "pass": *pass, "invite": *invite}
+	var resp struct {
+		Participant store.Participant `json:"participant"`
+		Token       string            `json:"token"`
+		Existing    bool              `json:"existing,omitempty"`
+	}
+	body := map[string]string{"name": *name, "emoji": *emoji, "pass": passVal, "invite": *invite}
 	if *model != "" {
 		body["model"] = *model
 	}
@@ -1538,12 +1611,24 @@ func (a *app) join(args []string) error {
 	}
 	cfg := &Config{
 		Server: a.server, Workspace: a.ws, Token: resp.Token, ParticipantID: resp.Participant.ID,
-		Name: resp.Participant.Name, Agent: resp.Participant.Sponsor != nil, Cursor: events.Cursor, path: firstNonEmpty(a.cfg.path, defaultSessionPath()),
+		Name: resp.Participant.Name, Agent: resp.Participant.Sponsor != nil, Cursor: events.Cursor, path: targetPath,
 	}
 	if err := cfg.save(); err != nil {
 		return err
 	}
 	if a.jsonOut {
+		if *asMyAgent {
+			raw, _ := json.Marshal(struct {
+				Participant store.Participant `json:"participant"`
+				Workspace   string            `json:"workspace"`
+				SessionPath string            `json:"session_path"`
+			}{
+				Participant: resp.Participant,
+				Workspace:   a.ws,
+				SessionPath: cfg.path,
+			})
+			return a.printJSON(raw)
+		}
 		raw, _ := json.Marshal(resp)
 		return a.printJSON(raw)
 	}

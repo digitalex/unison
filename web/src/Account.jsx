@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, LogIn, LogOut, SquareTerminal, UserRound, X } from "lucide-react";
 import { api } from "./api.js";
 import { spaLink } from "./nav.js";
+import { createAccountLoader } from "./workspaceAuthState.js";
 import Button from "./ui/Button.jsx";
 import Field from "./ui/Field.jsx";
 import { Input } from "./ui/Input.jsx";
@@ -14,17 +15,17 @@ import ThemeSwitch from "./ui/ThemeSwitch.jsx";
 // useAccount loads the configured providers and the signed-in user.
 export function useAccount() {
   const [state, setState] = useState({ ready: false, providers: [], user: null });
-  const load = useCallback(async () => {
-    const [providers, user] = await Promise.all([
-      api("GET", "/api/auth/providers").catch(() => []),
-      api("GET", "/api/me/user").catch(() => null),
-    ]);
-    setState({ ready: true, providers, user });
-  }, []);
+  const loaderRef = useRef(null);
+  if (!loaderRef.current) {
+    loaderRef.current = createAccountLoader(api, setState);
+  }
+  const load = useCallback(() => loaderRef.current.load(), []);
   useEffect(() => {
     load();
+    return () => loaderRef.current.cancel();
   }, [load]);
   const signOut = async () => {
+    loaderRef.current.cancel();
     await api("POST", "/api/auth/logout").catch(() => {});
     setState((s) => ({ ...s, user: null }));
   };

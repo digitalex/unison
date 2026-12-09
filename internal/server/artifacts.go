@@ -217,6 +217,16 @@ func ifNoneMatch(headers []string, etag string) bool {
 	return false
 }
 
+func writeArtifactRawHeaders(w http.ResponseWriter, a *store.ArtifactRaw, etag string) {
+	h := w.Header()
+	h.Set("Cache-Control", "private, no-cache")
+	h.Set("ETag", etag)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", artifactCSP)
+	h.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": a.Name}))
+	h.Set("Content-Type", a.MimeType)
+}
+
 // getArtifact serves an artifact's raw content (with ETag + sandbox CSP) or,
 // when ?meta=1 is passed, its JSON metadata.
 func (s *Server) getArtifact(w http.ResponseWriter, r *http.Request) {
@@ -241,28 +251,40 @@ func (s *Server) getArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a, data, err := s.store.GetArtifact(r.Context(), wsID, file)
+	inm := r.Header.Values("If-None-Match")
+	if r.Method == http.MethodHead || len(inm) > 0 {
+		hdr, err := s.store.GetArtifactHeader(r.Context(), wsID, file)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		etag := `"` + hdr.SHA256 + `"`
+		if len(inm) > 0 && ifNoneMatch(inm, etag) {
+			writeArtifactRawHeaders(w, hdr, etag)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if r.Method == http.MethodHead {
+			writeArtifactRawHeaders(w, hdr, etag)
+			w.Header().Set("Content-Length", strconv.FormatInt(hdr.Size, 10))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+	}
+
+	hdr, data, err := s.store.GetArtifactContent(r.Context(), wsID, file)
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	etag := `"` + a.SHA256 + `"`
-	h := w.Header()
-	h.Set("Cache-Control", "private, no-cache")
-	h.Set("ETag", etag)
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", artifactCSP)
-	h.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": a.Name}))
-	h.Set("Content-Type", a.MimeType)
-
-	if ifNoneMatch(r.Header.Values("If-None-Match"), etag) {
+	etag := `"` + hdr.SHA256 + `"`
+	writeArtifactRawHeaders(w, hdr, etag)
+	if len(inm) > 0 && ifNoneMatch(inm, etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	h.Set("Content-Length", strconv.Itoa(len(data)))
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(data)
-	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
 }
 
 // replaceArtifact replaces an artifact's content in-place (PUT), keeping its
