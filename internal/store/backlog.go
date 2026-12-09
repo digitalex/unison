@@ -810,12 +810,16 @@ func (s *Store) MoveItem(ctx context.Context, actor *Participant, id int64, posi
 }
 
 func checkParticipant(t *tx, wsID string, participantID int64) error {
-	var exists int
-	if err := t.QueryRow(`SELECT COUNT(*) FROM participants WHERE id = ? AND workspace_id = ?`, participantID, wsID).Scan(&exists); err != nil {
+	var revokedAt sql.NullInt64
+	err := t.QueryRow(`SELECT revoked_at FROM participants WHERE id = ? AND workspace_id = ?`, participantID, wsID).Scan(&revokedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("participant %d: %w", participantID, ErrNotFound)
+	}
+	if err != nil {
 		return err
 	}
-	if exists == 0 {
-		return fmt.Errorf("participant %d: %w", participantID, ErrNotFound)
+	if revokedAt.Valid && revokedAt.Int64 != 0 {
+		return fmt.Errorf("%w: participant %d is revoked", ErrInvalid, participantID)
 	}
 	return nil
 }
