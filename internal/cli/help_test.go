@@ -175,11 +175,15 @@ func TestHelpCommandAndSubcommandFlags(t *testing.T) {
 		},
 		{
 			args:      []string{"schedule", "--help"},
-			wantInOut: []string{"Recurring tasks (", "schedule add"},
+			wantInOut: []string{"Recurring tasks (", "schedule add", "--on-demand"},
+		},
+		{
+			args:      []string{"routine", "--help"},
+			wantInOut: []string{"Recurring tasks (", "schedule add", "--on-demand"},
 		},
 		{
 			args:      []string{"schedule", "add", "--help"},
-			wantInOut: []string{"schedule add <title>", "Flags:", "-hourly", "-daily", "-weekly"},
+			wantInOut: []string{"schedule add <title>", "Flags:", "-hourly", "-daily", "-weekly", "-on-demand"},
 			forbidOut: []string{"-title"},
 		},
 		{

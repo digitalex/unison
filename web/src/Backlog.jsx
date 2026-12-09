@@ -396,7 +396,7 @@ function DoneSections({ done, sort, isFiltering, isExpanded, onToggle, renderRow
             expanded={recurringExpanded}
             onToggle={() => onToggle("done_recurring")}
             status="done"
-            label="Done (recurring)"
+            label="Done (routines)"
             count={recurringDone.length}
           />
           {recurringExpanded &&
