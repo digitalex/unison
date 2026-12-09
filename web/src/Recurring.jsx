@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Play, Plus, Repeat, Trash2 } from "lucide-react";
 import { itemNum, submitOnModEnter } from "./backlogFormat.js";
 import { itemLink } from "./nav.js";
 import { MentionTextarea } from "./mentions.jsx";
 import { triggerInlineRun } from "./recurringRun.js";
+import { isOnDemand, sortSchedules, withSchedule } from "./routines.js";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import Button from "./ui/Button.jsx";
 import Dialog from "./ui/Dialog.jsx";
@@ -11,11 +12,10 @@ import Field from "./ui/Field.jsx";
 import { Input, Select } from "./ui/Input.jsx";
 import ScreenHead from "./ui/ScreenHead.jsx";
 
-// Recurring tasks (#113, #120): a top-level screen listing the schedules that
-// add a backlog item at the top of the queue every day, or every week on a
-// given day, at 00:00 server time, or every hour on the hour (#295; the
-// server makes the runs, #112). Clicking
-// a row opens the schedule to edit, run now, or delete it.
+// Routines (#113, #120, #419): a top-level screen listing repeatable tasks that
+// add a backlog item at the top of the queue every hour (#295), every day,
+// every week on a given day, or manually on demand (#419). Clicking a row opens
+// the routine to edit, run now, or delete it.
 
 const WEEKDAYS = [
   ["mon", "Monday"],
@@ -40,25 +40,19 @@ function nextRun(ms) {
   return new Date(ms).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-// nextLabel is when a schedule runs next: "next at 3:00 PM" for an hourly
-// one, else "next Tue, Nov 10, 12:00 AM".
-function nextLabel(s) {
-  if (s.cadence === "on_demand" || !s.next_due_at) return "";
+// nextLabel is when a timed routine runs next: "next at 3:00 PM" for an hourly
+// one, "next Tue, Nov 10, 12:00 AM" for daily/weekly, or "" for on-demand.
+export function nextLabel(s) {
+  if (isOnDemand(s)) return "";
   if (s.cadence === "hourly") return `next at ${new Date(s.next_due_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
   return `next ${nextRun(s.next_due_at)}`;
 }
 
-// withSchedule returns the list with sc added or replaced, in the server's
-// order (next run first).
-function withSchedule(list, sc) {
-  return [...list.filter((x) => x.id !== sc.id), sc].sort((a, b) => a.next_due_at - b.next_due_at || a.id - b.id);
-}
-
-// RecurringMarker marks a backlog item that a schedule added.
+// RecurringMarker marks a backlog item that a routine added.
 export function RecurringMarker({ item }) {
   if (!item.schedule_id) return null;
   return (
-    <span className="recurring-marker" title="Added by a recurring task" aria-label="Recurring">
+    <span className="recurring-marker" title="Added by a routine" aria-label="Routine">
       <Repeat aria-hidden="true" />
     </span>
   );
@@ -72,9 +66,10 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
   );
   const [ran, setRan] = useState(null); // Last Run now result: { item, added }.
   const [running, setRunning] = useState(null); // Schedule id currently running inline.
-  // Schedules you added that the server hasn't confirmed yet (#144): shown at
+  // Routines you added that the server hasn't confirmed yet (#144): shown at
   // once, at the bottom, until the response arrives or the call fails.
   const [adding, setAdding] = useState([]);
+  const orderedSchedules = useMemo(() => sortSchedules(schedules), [schedules]);
   const run = (method, suffix, payload) => call(method, suffix, payload).catch((e) => onError(e.message));
   const runInline = (e, s) => {
     e.stopPropagation();
@@ -96,7 +91,7 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
   };
   const saved = (sc) => setSchedules((list) => withSchedule(list, sc));
   const removed = (id) => setSchedules((list) => list.filter((x) => x.id !== id));
-  const activeSchedule = editing && editing !== "new" ? schedules.find((s) => s.id === editing) : null;
+  const activeSchedule = editing && editing !== "new" ? orderedSchedules.find((s) => s.id === editing) : null;
 
   useEffect(() => {
     if (editing !== null && editing !== "new" && !activeSchedule) setEditing(null);
@@ -109,12 +104,12 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
   }, [ran]);
 
   return (
-    <section className="screen" aria-label="Recurring">
-      <ScreenHead title="Recurring">
+    <section className="screen" aria-label="Routines">
+      <ScreenHead title="Routines">
         {head}
-        <Button variant="primary" size="small" onClick={() => setEditing("new")} aria-haspopup="dialog" aria-label="New task">
+        <Button variant="primary" size="small" onClick={() => setEditing("new")} aria-haspopup="dialog" aria-label="New routine">
           <Plus aria-hidden="true" />
-          <span className="label">New task</span>
+          <span className="label">New routine</span>
         </Button>
       </ScreenHead>
       {error}
@@ -128,7 +123,7 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
                 </>
               ) : (
                 <>
-                  <a {...itemLink(itemNum(ran.item))}>#{itemNum(ran.item)}</a> from this recurring task is still open, so the run was noted on it.
+                  <a {...itemLink(itemNum(ran.item))}>#{itemNum(ran.item)}</a> from this routine is still open, so the run was noted on it.
                 </>
               )}
             </span>
@@ -137,11 +132,11 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
             </Button>
           </p>
         )}
-        {schedules.length === 0 && adding.length === 0 ? (
-          <p className="recurring-empty">No recurring tasks yet.</p>
+        {orderedSchedules.length === 0 && adding.length === 0 ? (
+          <p className="recurring-empty">No routines yet.</p>
         ) : (
           <div className="recurring-list">
-            {schedules.map((s) => {
+            {orderedSchedules.map((s) => {
               const next = nextLabel(s);
               return (
                 <div key={s.id} className="item recurring">
@@ -208,11 +203,9 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
   );
 }
 
-// ScheduleDialog adds a schedule (schedule null) or edits/deletes one, or
-// runs it now (#116): exactly what a due run does, without moving the next
-// run. onRan gets the server's {item, added}. A new schedule is handed to
-// add and the dialog closes at once; saved and removed apply an edit or a
-// delete.
+// ScheduleDialog adds a routine (schedule null) or edits/deletes one, or
+// runs it now (#116): adds to the top of the backlog, without moving any next
+// scheduled run. onRan gets the server's {item, added}.
 function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) {
   const [title, setTitle] = useState(schedule?.title || "");
   const [body, setBody] = useState(schedule?.body || "");
@@ -245,13 +238,14 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
     }
   };
   const remove = async () => {
-    if (window.confirm(`Delete the recurring task "${schedule.title}"? Items it already added stay.`) && (await run("DELETE", path)) !== undefined) {
+    if (window.confirm(`Delete the routine "${schedule.title}"? Items it already added stay.`) && (await run("DELETE", path)) !== undefined) {
       removed(schedule.id);
       onClose();
     }
   };
+  const showNextRun = Boolean(schedule && cadence !== "on_demand" && schedule.next_due_at > 0);
   return (
-    <Dialog title={schedule ? "Recurring task" : "New recurring task"} onClose={onClose} className="item-dialog">
+    <Dialog title={schedule ? "Routine" : "New routine"} onClose={onClose} className="item-dialog">
       <form className="form item-form" onSubmit={save} onKeyDown={submitOnModEnter}>
         <Field label="Title">
           <Input required data-autofocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What needs doing each time?" />
@@ -265,6 +259,7 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
               <option value="hourly">Hourly</option>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
+              <option value="on_demand">On demand</option>
             </Select>
           </Field>
           {cadence === "weekly" && (
@@ -280,10 +275,12 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
           )}
         </div>
         <p className="muted field-description">
-          {cadence === "hourly"
-            ? "Each run adds this as a new item at the top of the backlog at the top of every hour. If the last run is still open, the first missed hour is noted on that item and later ones are skipped quietly until it closes."
-            : "Each run adds this as a new item at the top of the backlog at 00:00 server time. If the last run is still open, it's noted on that item instead."}
-          {schedule && ` Next run: ${nextRun(schedule.next_due_at)}.`}
+          {cadence === "on_demand"
+            ? "Runs manually whenever you click Run now (or run unison schedule run) to add this as a new item at the top of the backlog. If the last run is still open, it's noted on that item instead."
+            : cadence === "hourly"
+              ? "Each run adds this as a new item at the top of the backlog at the top of every hour. If the last run is still open, the first missed hour is noted on that item and later ones are skipped quietly until it closes."
+              : "Each run adds this as a new item at the top of the backlog at 00:00 server time. If the last run is still open, it's noted on that item instead."}
+          {showNextRun && ` Next run: ${nextRun(schedule.next_due_at)}.`}
         </p>
         <div className="actions-row dialog-actions">
           {schedule && (
@@ -294,7 +291,7 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
           )}
           <span className="spacer" />
           {schedule && (
-            <Button type="button" onClick={runNow} disabled={busy} title="Add this task to the top of the backlog now; the schedule stays as it is">
+            <Button type="button" onClick={runNow} disabled={busy} title="Add this routine to the top of the backlog now; any next scheduled run stays as it is">
               <Play aria-hidden="true" />
               Run now
             </Button>
@@ -303,10 +300,11 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={busy}>
-            {schedule ? "Save" : "Add recurring task"}
+            {schedule ? "Save" : "Add routine"}
           </Button>
         </div>
       </form>
     </Dialog>
   );
 }
+

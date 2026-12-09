@@ -22,7 +22,7 @@ func TestCLIProjectDefaults(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(defaultsDir, "settings.json"), []byte(`{"instructions_path":".unison/instructions.md","canvas_url":"https://isocan.io/p/default"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(defaultsDir, "routines.json"), []byte(`[{"title":"Nightly check","cadence":"daily","body":"Check tests"}]`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(defaultsDir, "routines.json"), []byte(`[{"title":"Release checklist","cadence":"on_demand","body":"Verify tag"},{"title":"Nightly check","cadence":"daily","body":"Check tests"}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -30,7 +30,7 @@ func TestCLIProjectDefaults(t *testing.T) {
 	if out := strings.TrimSpace(e.ok(dir, "defaults", "path")); out != defaultsDir {
 		t.Fatalf("defaults path = %q, want %q", out, defaultsDir)
 	}
-	if out := e.ok(dir, "defaults", "show"); !strings.Contains(out, "instructions.md") || !strings.Contains(out, "Nightly check") {
+	if out := e.ok(dir, "defaults", "show"); !strings.Contains(out, "instructions.md") || !strings.Contains(out, "Nightly check") || !strings.Contains(out, "Release checklist (on_demand)") {
 		t.Fatalf("defaults show = %q", out)
 	}
 
@@ -48,8 +48,8 @@ func TestCLIProjectDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(schedules) != 1 || schedules[0].Title != "Nightly check" {
-		t.Fatalf("default routines not created: %+v", schedules)
+	if len(schedules) != 2 || schedules[0].Title != "Nightly check" || schedules[1].Title != "Release checklist" || schedules[1].Cadence != store.CadenceOnDemand || schedules[1].NextDueAt != 0 {
+		t.Fatalf("default routines not created/sorted properly: %+v", schedules)
 	}
 
 	// --no-defaults skips all local defaults.

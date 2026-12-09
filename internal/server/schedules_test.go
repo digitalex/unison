@@ -57,4 +57,23 @@ func TestSchedulesAPI(t *testing.T) {
 	if status, _ := call(t, "DELETE", one, token, ""); status != http.StatusNotFound {
 		t.Errorf("remove twice = %d, want 404", status)
 	}
+
+	// On-demand routines (#419): reject weekday, serialize next_due_at: 0, switch cadences, and run manually.
+	if status, _ := call(t, "POST", base, token, `{"title":"Cut release","cadence":"on_demand","weekday":"mon"}`); status != http.StatusBadRequest {
+		t.Errorf("on_demand with weekday = %d, want 400", status)
+	}
+	status, manual := call(t, "POST", base, token, `{"title":"Cut release","body":"Tag and publish","cadence":"on_demand"}`)
+	if status != http.StatusCreated || manual["cadence"] != "on_demand" || manual["next_due_at"] != float64(0) || manual["weekday"] != nil {
+		t.Fatalf("add on_demand = %d %v", status, manual)
+	}
+	manualURL := base + "/" + strconv.Itoa(int(manual["id"].(float64)))
+	if status, got := call(t, "PATCH", manualURL, token, `{"cadence":"daily"}`); status != http.StatusOK || got["cadence"] != "daily" || got["next_due_at"].(float64) <= 0 {
+		t.Errorf("on_demand → daily = %d %v", status, got)
+	}
+	if status, got := call(t, "PATCH", manualURL, token, `{"cadence":"on_demand"}`); status != http.StatusOK || got["cadence"] != "on_demand" || got["next_due_at"] != float64(0) {
+		t.Errorf("daily → on_demand = %d %v", status, got)
+	}
+	if status, run := call(t, "POST", manualURL+"/run", token, ""); status != http.StatusOK || run["added"] != true {
+		t.Errorf("run on_demand = %d %v, want added=true", status, run)
+	}
 }

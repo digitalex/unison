@@ -70,7 +70,7 @@ export default function HeroShot() {
             <li>
               <span className="nav-link">
                 <Repeat className="lucide" />
-                Recurring
+                Routines
               </span>
             </li>
             <li>

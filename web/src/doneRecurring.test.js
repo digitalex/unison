@@ -11,7 +11,7 @@ const sampleDone = [
   { id: 6, title: "Fix CSS", status: "done", closed_at: 6000, created_at: 5000, updated_at: 6000 },
 ];
 
-test("partitionDoneItems separates regular Done from Done (recurring) and groups by schedule_id", () => {
+test("partitionDoneItems separates regular Done from Done (routines) and groups by schedule_id", () => {
   const { regularDone, recurringDone, recurringGroups } = partitionDoneItems(sampleDone, "priority");
 
   assert.deepEqual(
@@ -43,7 +43,7 @@ test("partitionDoneItems omits recurringGroups when no recurring done items exis
   assert.equal(recurringGroups.length, 0);
 });
 
-test("partitionDoneItems preserves sort modes across both regular Done and Done (recurring)", () => {
+test("partitionDoneItems preserves sort modes across both regular Done and Done (routines)", () => {
   const byTitle = partitionDoneItems(sampleDone, "title");
   assert.deepEqual(
     byTitle.regularDone.map((i) => i.title),
