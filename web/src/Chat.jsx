@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clearDraft, getDraft, resolveImageUploadInDraft, setDraft } from "./chatDrafts.js";
-import { Check, CircleAlert, CircleCheck, Ellipsis, ListChecks, ListPlus, MessageSquare, Pause, Play, Repeat, Reply, RotateCcw, Undo2, UserCheck, UserMinus, UserPlus, X } from "lucide-react";
-import { itemNum } from "./backlogFormat.js";
-import { itemLink, messageHref } from "./nav.js";
+import { Check, CircleAlert, CircleCheck, Ellipsis, ExternalLink, Lightbulb, ListChecks, ListPlus, MessageSquare, Pause, Play, Repeat, Reply, RotateCcw, Undo2, UserCheck, UserMinus, UserPlus, X } from "lucide-react";
+import { STATUS_LABELS, ago, itemNum, name as participantName } from "./backlogFormat.js";
+import { ideaHref, itemLink, messageHref, spaLink, topicHref, topicLink } from "./nav.js";
 import Button from "./ui/Button.jsx";
 import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import { MentionProvider, MentionTextarea } from "./mentions.jsx";
@@ -40,7 +40,78 @@ export const REACTIONS = [
   { emoji: "😂", label: "Laughing" },
 ];
 
-export default function Chat({ workspaceId, messages, activity = [], updateMessages, newAfter, mention, onMentioned, items, participants, me, call, onError, shown, head, error, hasMoreMessages = false, loadingOlder = false, onLoadOlder }) {
+export default function Chat({
+  workspaceId,
+  messages,
+  activity = [],
+  updateMessages,
+  newAfter,
+  mention,
+  onMentioned,
+  items,
+  ideas = [],
+  participants,
+  me,
+  call,
+  onError,
+  shown,
+  head,
+  error,
+  hasMoreMessages = false,
+  loadingOlder = false,
+  onLoadOlder,
+  activeTopic = null,
+  topicSeen = {},
+  onMarkTopicRead,
+}) {
+  if (activeTopic) {
+    return (
+      <TopicChatView
+        key={activeTopic.key}
+        workspaceId={workspaceId}
+        topic={activeTopic}
+        items={items}
+        ideas={ideas}
+        messages={messages}
+        updateMessages={updateMessages}
+        newAfter={Math.max(newAfter || 0, topicSeen[activeTopic.key] || 0)}
+        mention={mention}
+        onMentioned={onMentioned}
+        participants={participants}
+        me={me}
+        call={call}
+        onError={onError}
+        head={head}
+        error={error}
+        onMarkTopicRead={onMarkTopicRead}
+      />
+    );
+  }
+  return (
+    <GeneralChat
+      workspaceId={workspaceId}
+      messages={messages}
+      activity={activity}
+      updateMessages={updateMessages}
+      newAfter={newAfter}
+      mention={mention}
+      onMentioned={onMentioned}
+      items={items}
+      participants={participants}
+      me={me}
+      call={call}
+      onError={onError}
+      shown={shown}
+      head={head}
+      error={error}
+      hasMoreMessages={hasMoreMessages}
+      loadingOlder={loadingOlder}
+      onLoadOlder={onLoadOlder}
+    />
+  );
+}
+
+function GeneralChat({ workspaceId, messages, activity = [], updateMessages, newAfter, mention, onMentioned, items, participants, me, call, onError, shown, head, error, hasMoreMessages = false, loadingOlder = false, onLoadOlder }) {
   const [actionsFor, setActionsFor] = useState(null); // Touch: the message whose actions are shown.
   const [threadId, setThreadId] = useState(null); // The thread open in the panel (its first message).
   const [prefill, setPrefill] = useState(null); // {text, at}: start the thread composer with this.
@@ -440,14 +511,15 @@ function useOpenShownThread(shown, byId, setThreadId) {
 // name) starts the text with "@Name "; onMentioned says it was used.
 // prefill ({text, at}) starts the text with text, e.g. the @mention of the
 // author being replied to.
-function Composer({ workspaceId, parent, items, send: post, mention, onMentioned, prefill, onPrefillConsumed, placeholder, autoFocus }) {
-  const saved = getDraft(workspaceId, parent?.id);
+function Composer({ workspaceId, parent, topic, items, send: post, mention, onMentioned, prefill, onPrefillConsumed, placeholder, autoFocus }) {
+  const draftScope = topic ? topic.key : parent?.id;
+  const saved = getDraft(workspaceId, draftScope);
   const [text, setText] = useState(() => saved?.text || "");
   const [linked, setLinked] = useState(() => (saved?.linked !== null && saved?.linked !== undefined ? saved.linked : Boolean(parent?.item))); // Tie the message to the item it mentions.
   const [needsAction, setNeedsAction] = useState(() => Boolean(saved?.needsAction)); // Ask the people the message mentions to act.
   const composer = useRef(null);
   const mounted = useRef(true);
-  const mentionedItem = itemMentioned(text, items) || parent?.item || null;
+  const mentionedItem = topic ? null : itemMentioned(text, items) || parent?.item || null;
   const canAsk = /@\S/.test(text);
 
   useEffect(() => {
@@ -459,11 +531,11 @@ function Composer({ workspaceId, parent, items, send: post, mention, onMentioned
 
   useEffect(() => {
     if (!text && !needsAction && (!parent?.item ? !linked : linked === Boolean(parent?.item))) {
-      clearDraft(workspaceId, parent?.id);
+      clearDraft(workspaceId, draftScope);
       return;
     }
-    setDraft(workspaceId, parent?.id, { text, linked, needsAction });
-  }, [workspaceId, parent?.id, text, linked, needsAction]);
+    setDraft(workspaceId, draftScope, { text, linked, needsAction });
+  }, [workspaceId, draftScope, parent?.item, text, linked, needsAction]);
 
   const startWith = (prefix) => {
     if (prefix) setText((t) => (t.startsWith(prefix) ? t : prefix + t));
@@ -500,7 +572,7 @@ function Composer({ workspaceId, parent, items, send: post, mention, onMentioned
     setText("");
     setNeedsAction(false);
     if (!parent) setLinked(false);
-    clearDraft(workspaceId, parent?.id);
+    clearDraft(workspaceId, draftScope);
     const ok = await post(
       {
         body: sent,
@@ -521,11 +593,11 @@ function Composer({ workspaceId, parent, items, send: post, mention, onMentioned
     <form className="composer" onSubmit={send}>
       <MentionTextarea
         ref={composer}
-        aria-label={parent ? `Reply in thread #${parent.id}` : "Message"}
+        aria-label={topic ? `Message in ${topic.key}` : parent ? `Reply in thread #${parent.id}` : "Message"}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onUploadSettled={(ph, replacement) => {
-          if (!mounted.current) resolveImageUploadInDraft(workspaceId, parent?.id, ph, replacement);
+          if (!mounted.current) resolveImageUploadInDraft(workspaceId, draftScope, ph, replacement);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) send(e);
@@ -602,16 +674,17 @@ function useShowMessage(shown, messages, ready = true) {
   return flashed;
 }
 
-function Message({ workspaceId, message, onDone, isNew, participants, me, flashed, onReply, onReact, actionsOpen, onToggleActions, children }) {
+function Message({ workspaceId, message, onDone, isNew, participants, me, flashed, onReply, onReact, actionsOpen, onToggleActions, hideTopicChip = false, flat = false, children }) {
   const author = participants.find((p) => p.id === message.author_id);
   const asksMe = Boolean(me) && (message.action_for || []).includes(me.id);
   const needsMe = asksMe && !(message.done_by || []).includes(me.id);
   const mentioned = isNew && me && message.author_id !== me.id && new RegExp(`@(${me.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|all|everyone)\\b`, "i").test(message.body);
   const created = new Date(message.created_at);
-  const isReply = Boolean(message.parent_id);
+  const isReply = !flat && Boolean(message.parent_id);
+  const isLegacy = Boolean(message.legacy);
   return (
     <div
-      id={`msg-${message.id}`}
+      id={isLegacy ? `legacy-${message.id}` : `msg-${message.id}`}
       tabIndex={-1}
       className={["msg", message.pending && "msg-pending", needsMe ? "needs-me" : !asksMe && mentioned && "mention", flashed === message.id && "msg-flash", actionsOpen && "msg-actions-open"].filter(Boolean).join(" ")}
     >
@@ -624,48 +697,67 @@ function Message({ workspaceId, message, onDone, isNew, participants, me, flashe
         <span className="who">{author ? (isReply ? `${author.emoji} ${author.name}` : author.name) : `participant ${message.author_id}`}</span>
         {author?.sponsor && <span className="agent-of">· agent of {author.sponsor.display_name}</span>}
         <span className="time" title={created.toLocaleString()}>
-          {created.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {message.pending ? "sending…" : `#${message.id}`}
+          {created.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {message.pending ? "sending…" : isLegacy ? "legacy comment" : `#${message.id}`}
         </span>
         <div className="text">
           <MessageFold text={message.body} forceExpand={flashed === message.id}>
             <Markdown text={message.body} />
           </MessageFold>
         </div>
-        {message.item && (
-          <a className="chip msg-item" title={`About backlog item #${itemNum(message.item)}: ${message.item.title}`} {...itemLink(itemNum(message.item))}>
+        {!hideTopicChip && message.item && (
+          <a
+            className="chip msg-item"
+            title={`Open topic for backlog item #${itemNum(message.item)}: ${message.item.title}`}
+            {...topicLink(`item-${itemNum(message.item)}`, workspaceId)}
+          >
             <ListChecks aria-hidden="true" />#{itemNum(message.item)} <span className="msg-item-title">{message.item.title}</span>
           </a>
         )}
-        {message.action_required && <ActionLine message={message} participants={participants} me={me} asksMe={asksMe} needsMe={needsMe} onDone={onDone} />}
-        <Reactions reactions={message.reactions || []} participants={participants} me={me} onReact={onReact} />
+        {!hideTopicChip && !message.item && message.idea && (
+          <a
+            className="chip msg-item msg-idea"
+            title={`Open topic for idea ${message.idea.id}: ${message.idea.title}`}
+            {...topicLink(`idea-${message.idea.id}`, workspaceId)}
+          >
+            <Lightbulb aria-hidden="true" />idea {message.idea.id} <span className="msg-item-title">{message.idea.title}</span>
+          </a>
+        )}
+        {!isLegacy && message.action_required && <ActionLine message={message} participants={participants} me={me} asksMe={asksMe} needsMe={needsMe} onDone={onDone} />}
+        {!isLegacy && <Reactions reactions={message.reactions || []} participants={participants} me={me} onReact={onReact} />}
         {children}
       </div>
-      <div className="msg-actions" role="toolbar" aria-label={`Message #${message.id}`}>
-        <Button variant="ghost" className="msg-action" title="Reply in thread" onClick={onReply}>
-          <Reply aria-hidden="true" />
-          Reply
-        </Button>
-        {!message.pending && (
-          <CopyLinkButton
-            href={messageHref(message.id, workspaceId)}
-            className="msg-action msg-copy-link"
-            label="Copy link to message"
-            title="Copy link"
-          />
-        )}
-        {REACTIONS.map(({ emoji, label }) => {
-          const mine = message.reactions?.some((r) => r.emoji === emoji && r.by.includes(me?.id));
-          return (
-            <button key={emoji} type="button" className="msg-action msg-emoji" aria-label={`React ${label}`} aria-pressed={Boolean(mine)} title={label} onClick={() => onReact(emoji)}>
-              {emoji}
-            </button>
-          );
-        })}
-      </div>
-      {/* Touch screens have no hover: this shows the actions instead. */}
-      <button type="button" className="msg-more" aria-label="Message actions" aria-expanded={actionsOpen} onClick={onToggleActions}>
-        <Ellipsis aria-hidden="true" />
-      </button>
+      {!isLegacy && (
+        <>
+          <div className="msg-actions" role="toolbar" aria-label={`Message #${message.id}`}>
+            {onReply && (
+              <Button variant="ghost" className="msg-action" title="Reply in thread" onClick={onReply}>
+                <Reply aria-hidden="true" />
+                Reply
+              </Button>
+            )}
+            {!message.pending && (
+              <CopyLinkButton
+                href={messageHref(message.id, workspaceId)}
+                className="msg-action msg-copy-link"
+                label="Copy link to message"
+                title="Copy link"
+              />
+            )}
+            {REACTIONS.map(({ emoji, label }) => {
+              const mine = message.reactions?.some((r) => r.emoji === emoji && r.by.includes(me?.id));
+              return (
+                <button key={emoji} type="button" className="msg-action msg-emoji" aria-label={`React ${label}`} aria-pressed={Boolean(mine)} title={label} onClick={() => onReact(emoji)}>
+                  {emoji}
+                </button>
+              );
+            })}
+          </div>
+          {/* Touch screens have no hover: this shows the actions instead. */}
+          <button type="button" className="msg-more" aria-label="Message actions" aria-expanded={actionsOpen} onClick={onToggleActions}>
+            <Ellipsis aria-hidden="true" />
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -842,3 +934,282 @@ function ThreadResizer({ body, width, onWidth }) {
     />
   );
 }
+
+// TopicChatView renders a single backlog item or idea discussion topic (#423):
+// the item's or idea's description as the first card, followed by its unified
+// chat stream (including any legacy comments), with the normal composer
+// posting directly into that topic's thread.
+function TopicChatView({
+  workspaceId,
+  topic,
+  items = [],
+  ideas = [],
+  messages = [],
+  updateMessages,
+  newAfter,
+  mention,
+  onMentioned,
+  participants,
+  me,
+  call,
+  onError,
+  head,
+  error,
+  onMarkTopicRead,
+}) {
+  const isIdea = topic.kind === "idea";
+  const endpoint = isIdea ? `/ideas/${topic.id}` : `/backlog/${topic.id}`;
+  const fromList = isIdea
+    ? ideas.find((d) => d.id === topic.id) || null
+    : items.find((it) => itemNum(it) === topic.id || it.id === topic.id) || null;
+  const [fetchedTarget, setFetchedTarget] = useState(null);
+  const [targetError, setTargetError] = useState("");
+  const target = fromList || fetchedTarget;
+  const [entries, setEntries] = useState(null);
+  const [pending, setPending] = useState([]);
+  const [actionsFor, setActionsFor] = useState(null);
+  const [localMention, setLocalMention] = useState(null);
+  const logRef = useRef(null);
+  const pinnedToBottom = useRef(true);
+  const initialScrolled = useRef(false);
+
+  // Load the target record if not already in memory (e.g. deep link to a topic).
+  useEffect(() => {
+    if (fromList) {
+      setTargetError("");
+      return;
+    }
+    let active = true;
+    call("GET", endpoint).then(
+      (res) => active && setFetchedTarget(res),
+      (err) => active && setTargetError(err.message),
+    );
+    return () => {
+      active = false;
+    };
+  }, [call, endpoint, Boolean(fromList)]);
+
+  // Fetch the topic's unified thread (including legacy comments & older messages).
+  useEffect(() => {
+    let active = true;
+    call("GET", `${endpoint}/comments`).then(
+      (list) => active && setEntries(list || []),
+      () => active && setEntries((prev) => prev || []),
+    );
+    return () => {
+      active = false;
+    };
+  }, [call, endpoint]);
+
+  // Overlay live workspace messages so reactions, action done state, and new
+  // replies appear immediately.
+  const merged = useMemo(() => {
+    const base = entries || [];
+    const liveById = new Map();
+    const liveForTopic = [];
+    for (const m of messages) {
+      liveById.set(m.id, m);
+      if (isIdea) {
+        if (m.idea_id === topic.id || (target?.promoted_item_id && m.item_id === target.promoted_item_id)) {
+          liveForTopic.push(m);
+        }
+      } else if (target ? m.item_id === target.id : m.item_number === topic.id || m.item_id === topic.id) {
+        liveForTopic.push(m);
+      }
+    }
+    const seenIds = new Set();
+    const out = base.map((e) => {
+      if (e.legacy) return e;
+      seenIds.add(e.id);
+      return liveById.get(e.id) || e;
+    });
+    for (const m of liveForTopic) {
+      if (!seenIds.has(m.id)) out.push(m);
+    }
+    return out.sort((a, b) => a.created_at - b.created_at || (a.legacy === b.legacy ? a.id - b.id : a.legacy ? -1 : 1));
+  }, [entries, messages, isIdea, topic.id, target?.id, target?.promoted_item_id]);
+
+  // Mark this topic read up to its newest chat message without marking general chat read.
+  const latestChatId = useMemo(
+    () => merged.reduce((max, m) => (!m.legacy && typeof m.id === "number" ? Math.max(max, m.id) : max), 0),
+    [merged],
+  );
+  useEffect(() => {
+    if (latestChatId > 0) {
+      onMarkTopicRead?.(topic.key, latestChatId);
+    }
+  }, [topic.key, latestChatId, onMarkTopicRead]);
+
+  const shownMessages = pending.length ? [...merged, ...pending] : merged;
+
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (!el) return;
+    if (!initialScrolled.current && entries !== null) {
+      el.scrollTop = el.scrollHeight;
+      initialScrolled.current = true;
+      pinnedToBottom.current = true;
+    } else if (pinnedToBottom.current || pending.length > 0) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [shownMessages.length, entries !== null, pending.length]);
+
+  const onLogScroll = () => {
+    const el = logRef.current;
+    if (!el) return;
+    pinnedToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
+  const react = async (m, emoji) => {
+    const mine = m.reactions?.some((r) => r.emoji === emoji && r.by.includes(me?.id));
+    const apply = (on) => {
+      const patch = (x) => (x.id === m.id && !x.legacy ? { ...x, reactions: withReaction(x.reactions || [], emoji, me?.id, on) } : x);
+      setEntries((list) => list?.map(patch) ?? null);
+      updateMessages((list) => list.map((x) => (x.id === m.id ? { ...x, reactions: withReaction(x.reactions || [], emoji, me?.id, on) } : x)));
+    };
+    apply(!mine);
+    try {
+      await call(mine ? "DELETE" : "PUT", `/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`);
+    } catch (err) {
+      apply(mine);
+      onError(err.message);
+    }
+  };
+
+  const setDone = async (m, done) => {
+    const apply = (on) => {
+      const patch = (x) => (x.id === m.id && !x.legacy ? { ...x, done_by: withDone(x, me?.id, on) } : x);
+      setEntries((list) => list?.map(patch) ?? null);
+      updateMessages((list) => list.map((x) => (x.id === m.id ? { ...x, done_by: withDone(x, me?.id, on) } : x)));
+    };
+    apply(done);
+    try {
+      await call(done ? "POST" : "DELETE", `/messages/${m.id}/done`);
+    } catch (err) {
+      apply(!done);
+      onError(err.message);
+    }
+  };
+
+  const send = async (fields) => {
+    const temp = {
+      id: `pending-${Date.now()}`,
+      pending: true,
+      author_id: me?.id,
+      body: fields.body,
+      created_at: Date.now(),
+      reactions: [],
+    };
+    setPending((list) => [...list, temp]);
+    try {
+      const payload = fields.action_required ? { body: fields.body, action_required: true } : { body: fields.body };
+      const m = await call("POST", `${endpoint}/comments`, payload);
+      setEntries((list) => (list ? (list.some((x) => !x.legacy && x.id === m.id) ? list : [...list, m]) : [m]));
+      updateMessages((list) => (list.some((x) => x.id === m.id) ? list : [...list, m].sort((a, b) => a.id - b.id)));
+      return true;
+    } catch (err) {
+      onError(err.message);
+      return false;
+    } finally {
+      setPending((list) => list.filter((x) => x !== temp));
+    }
+  };
+
+  const labelRef = isIdea ? `idea ${topic.id}` : `#${topic.id}`;
+  const headingText = target ? `${labelRef} ${target.title}` : labelRef;
+  const statusLabel = target
+    ? isIdea
+      ? target.status === "promoted"
+        ? "Moved to backlog"
+        : "Open"
+      : STATUS_LABELS[target.status] || target.status
+    : "";
+
+  return (
+    <section className="screen chat" aria-label={`Topic ${headingText}`}>
+      <ScreenHead title={headingText}>
+        <CopyLinkButton
+          href={topicHref(topic.key, workspaceId)}
+          label={`Copy link to ${labelRef} topic`}
+          title="Copy topic link"
+        />
+        {target &&
+          (isIdea ? (
+            <a className="chip topic-open-source" {...spaLink(ideaHref(target.id, workspaceId))} title="Open idea details">
+              <ExternalLink aria-hidden="true" />
+              Open idea
+            </a>
+          ) : (
+            <a className="chip topic-open-source" {...itemLink(itemNum(target))} title="Open backlog item details">
+              <ExternalLink aria-hidden="true" />
+              Open item
+            </a>
+          ))}
+        {head}
+      </ScreenHead>
+      {error}
+      {targetError && (
+        <p role="alert" className="error-bar">
+          Error: {targetError}
+        </p>
+      )}
+      <MentionProvider onMentionClick={(who) => setLocalMention(who)}>
+        <div className="chat-body">
+          <div className="chat-main">
+            <div className="chat-log" ref={logRef} onScroll={onLogScroll}>
+              {target && (
+                <article className="topic-lead-card" aria-label={`${isIdea ? "Idea" : "Backlog item"} description`}>
+                  <div className="topic-lead-head">
+                    <span className="topic-lead-kind" aria-hidden="true">
+                      {isIdea ? <Lightbulb /> : <ListChecks />}
+                    </span>
+                    <span className="topic-lead-ref">{labelRef}</span>
+                    <h2 className="topic-lead-title">{target.title}</h2>
+                    {statusLabel && <span className={`chip topic-lead-status status-${target.status}`}>{statusLabel}</span>}
+                  </div>
+                  <div className="topic-lead-meta">
+                    Added {ago(target.created_at)} by {participantName(participants, target.created_by)}
+                  </div>
+                  <div className="topic-lead-body">
+                    {target.body ? <Markdown text={target.body} /> : <p className="muted">No description.</p>}
+                  </div>
+                </article>
+              )}
+              {entries !== null && shownMessages.length === 0 && <p className="chat-empty">No messages in this topic yet. Start the discussion below.</p>}
+              {shownMessages.map((m) => (
+                <Message
+                  key={m.legacy ? `legacy-${m.id}` : `msg-${m.id}`}
+                  workspaceId={workspaceId}
+                  message={m}
+                  onDone={(done) => setDone(m, done)}
+                  isNew={!m.legacy && m.id > newAfter}
+                  participants={participants}
+                  me={me}
+                  flashed={null}
+                  onReact={(emoji) => react(m, emoji)}
+                  actionsOpen={actionsFor === m.id}
+                  onToggleActions={() => setActionsFor(actionsFor === m.id ? null : m.id)}
+                  hideTopicChip
+                  flat
+                />
+              ))}
+            </div>
+            <Composer
+              workspaceId={workspaceId}
+              topic={topic}
+              items={items}
+              send={send}
+              mention={localMention || mention}
+              onMentioned={() => {
+                if (localMention) setLocalMention(null);
+                else onMentioned?.();
+              }}
+              placeholder={`Message ${labelRef}…  @Name to mention`}
+            />
+          </div>
+        </div>
+      </MentionProvider>
+    </section>
+  );
+}
+

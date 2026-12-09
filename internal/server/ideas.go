@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/digitalex/unison/internal/store"
 )
@@ -78,16 +79,29 @@ func (s *Server) listIdeaComments(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, http.StatusOK, list, nil, err)
 }
 
+func (s *Server) listIdeaMessages(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.store.IdeaMessages(r.Context(), r.PathValue("ws"), id)
+	s.respond(w, http.StatusOK, list, nil, err)
+}
+
 func (s *Server) addIdeaComment(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	var req struct {
-		Body string `json:"body"`
+		Body           string `json:"body"`
+		ActionRequired bool   `json:"action_required"`
 	}
 	if !ok || !decode(w, r, &req) {
 		return
 	}
-	c, evs, err := s.store.AddIdeaComment(r.Context(), actor(r), id, req.Body)
-	s.respond(w, http.StatusCreated, c, evs, err)
+	m, evs, err := s.store.PostIdeaComment(r.Context(), actor(r), id, req.Body, req.ActionRequired)
+	if err == nil {
+		s.track(eventMessagePosted, participantActor(actor(r)))
+	}
+	s.respond(w, http.StatusCreated, m, evs, err)
 }
 
 func (s *Server) deleteIdeaComment(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +113,12 @@ func (s *Server) deleteIdeaComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	evs, err := s.store.DeleteIdeaComment(r.Context(), actor(r), id, cid)
+	var evs []store.Event
+	var err error
+	if legacy, _ := strconv.ParseBool(r.URL.Query().Get("legacy")); legacy {
+		evs, err = s.store.DeleteLegacyIdeaComment(r.Context(), actor(r), id, cid)
+	} else {
+		evs, err = s.store.DeleteIdeaComment(r.Context(), actor(r), id, cid)
+	}
 	s.respond(w, http.StatusOK, map[string]any{"deleted": cid}, evs, err)
 }
