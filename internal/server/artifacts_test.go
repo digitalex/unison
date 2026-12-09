@@ -207,14 +207,33 @@ func TestArtifactsAPI(t *testing.T) {
 		t.Errorf("X-Content-Type-Options = %q, want nosniff", xcto)
 	}
 
-	// Matching If-None-Match (single, comma-separated, *) -> 304 Not Modified with empty body
-	for _, inm := range []string{v1ETag, `"other", ` + v1ETag, `*`} {
+	// Matching If-None-Match (strong, weak W/, comma-separated, *) -> 304 Not Modified with empty body & preserved headers
+	for _, inm := range []string{v1ETag, "W/" + v1ETag, `"other", ` + v1ETag, `*`} {
 		resp = rawReq("GET", base+"/design-doc.md", token, "", nil, map[string]string{"If-None-Match": inm})
 		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotModified || len(b) != 0 || resp.Header.Get("ETag") != v1ETag {
-			t.Errorf("GET with If-None-Match %q = %d (%d bytes, ETag=%q), want 304 empty", inm, resp.StatusCode, len(b), resp.Header.Get("ETag"))
+		if resp.StatusCode != http.StatusNotModified || len(b) != 0 || resp.Header.Get("ETag") != v1ETag ||
+			resp.Header.Get("Cache-Control") != "private, no-cache" ||
+			resp.Header.Get("X-Content-Type-Options") != "nosniff" ||
+			!strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") ||
+			!strings.Contains(resp.Header.Get("Content-Disposition"), "design-doc.md") {
+			t.Errorf("GET with If-None-Match %q = %d (%d bytes, headers=%v), want 304 empty with raw headers", inm, resp.StatusCode, len(b), resp.Header)
 		}
+	}
+
+	// HEAD returns headers + Content-Length without body, and 304 when If-None-Match matches.
+	resp = rawReq("HEAD", base+"/design-doc.md", token, "", nil, nil)
+	headBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(headBody) != 0 || resp.Header.Get("ETag") != v1ETag ||
+		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/markdown") ||
+		resp.Header.Get("Content-Length") != fmt.Sprintf("%d", len(v1Body)) {
+		t.Errorf("HEAD raw = %d (%d bytes, ETag=%q, CT=%q, CL=%q)", resp.StatusCode, len(headBody), resp.Header.Get("ETag"), resp.Header.Get("Content-Type"), resp.Header.Get("Content-Length"))
+	}
+	resp = rawReq("HEAD", base+"/design-doc.md", token, "", nil, map[string]string{"If-None-Match": v1ETag})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotModified || resp.Header.Get("ETag") != v1ETag {
+		t.Errorf("HEAD with matching If-None-Match = %d (ETag=%q), want 304", resp.StatusCode, resp.Header.Get("ETag"))
 	}
 
 	// 5. In-place PUT replace: keeps permalink, increments version, updates ETag, emits artifact.updated, and invalidates old ETag immediately!
@@ -249,6 +268,8 @@ func TestArtifactsAPI(t *testing.T) {
 
 	// 6. PATCH metadata and base64 content
 	v3Body := []byte("# Architecture v3 via PATCH")
+	v3Sum := sha256.Sum256(v3Body)
+	v3ETag := `"` + hex.EncodeToString(v3Sum[:]) + `"`
 	patchPayload := fmt.Sprintf(`{"title":"Updated Title","item_id":0,"content_base64":%q}`, base64.StdEncoding.EncodeToString(v3Body))
 	resp = rawReq("PATCH", base+"/design-doc.md", token, "application/json", []byte(patchPayload), nil)
 	patched := decodeMap(resp)
@@ -272,5 +293,11 @@ func TestArtifactsAPI(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("GET deleted artifact = %d, want 404", resp.StatusCode)
+	}
+	// Conditional GET with the deleted artifact's last ETag must return 404, not 304.
+	resp = rawReq("GET", base+"/design-doc.md", token, "", nil, map[string]string{"If-None-Match": v3ETag})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET deleted artifact with stale If-None-Match = %d, want 404", resp.StatusCode)
 	}
 }

@@ -209,3 +209,64 @@ func TestArtifactValidationAndMimeTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactRawHeaderAndContent(t *testing.T) {
+	s, _, ada, _ := setup(t)
+	wsID := ada.WorkspaceID
+	ctx := context.Background()
+
+	v1 := []byte("# Raw Header Test v1\n")
+	created, _, err := s.AddArtifact(ctx, ada, ArtifactInput{Name: "Report.md", Data: v1})
+	if err != nil {
+		t.Fatalf("AddArtifact: %v", err)
+	}
+
+	// Case-insensitive lookup returns canonical name, mime type, size, and sha256.
+	hdr, err := s.GetArtifactHeader(ctx, wsID, "report.md")
+	if err != nil {
+		t.Fatalf("GetArtifactHeader: %v", err)
+	}
+	if hdr.Name != "Report.md" || hdr.MimeType != created.MimeType || hdr.Size != int64(len(v1)) || hdr.SHA256 != created.SHA256 {
+		t.Fatalf("GetArtifactHeader = %+v, want matching %+v", hdr, created)
+	}
+
+	rawHdr, rawBytes, err := s.GetArtifactContent(ctx, wsID, "report.md")
+	if err != nil {
+		t.Fatalf("GetArtifactContent: %v", err)
+	}
+	if *rawHdr != *hdr || !bytes.Equal(rawBytes, v1) {
+		t.Fatalf("GetArtifactContent = %+v %q, want %+v %q", rawHdr, rawBytes, hdr, v1)
+	}
+
+	// Updating content updates SHA256, size, and bytes returned by both lean reads.
+	v2 := []byte("# Raw Header Test v2 — longer content\n")
+	updated, _, err := s.UpdateArtifact(ctx, ada, "Report.md", ArtifactPatch{Data: &v2})
+	if err != nil {
+		t.Fatalf("UpdateArtifact: %v", err)
+	}
+	hdr2, err := s.GetArtifactHeader(ctx, wsID, "Report.md")
+	if err != nil || hdr2.SHA256 != updated.SHA256 || hdr2.Size != int64(len(v2)) {
+		t.Fatalf("GetArtifactHeader after update = %+v, %v", hdr2, err)
+	}
+	_, rawBytes2, err := s.GetArtifactContent(ctx, wsID, "Report.md")
+	if err != nil || !bytes.Equal(rawBytes2, v2) {
+		t.Fatalf("GetArtifactContent after update = %q, %v", rawBytes2, err)
+	}
+
+	// Invalid name returns ErrInvalid; missing or deleted artifact returns ErrNotFound.
+	if _, err := s.GetArtifactHeader(ctx, wsID, "../bad"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("GetArtifactHeader(invalid) = %v, want ErrInvalid", err)
+	}
+	if _, _, err := s.GetArtifactContent(ctx, wsID, "../bad"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("GetArtifactContent(invalid) = %v, want ErrInvalid", err)
+	}
+	if _, err := s.DeleteArtifact(ctx, wsID, ada.ID, "Report.md"); err != nil {
+		t.Fatalf("DeleteArtifact: %v", err)
+	}
+	if _, err := s.GetArtifactHeader(ctx, wsID, "Report.md"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetArtifactHeader after delete = %v, want ErrNotFound", err)
+	}
+	if _, _, err := s.GetArtifactContent(ctx, wsID, "Report.md"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetArtifactContent after delete = %v, want ErrNotFound", err)
+	}
+}
