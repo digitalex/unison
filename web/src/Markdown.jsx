@@ -4,6 +4,7 @@ import { MdImage, imagePath } from "./images.jsx";
 import LatexMath from "./math.jsx";
 import { matchMention, participantTooltip, refersToPR, useMentions } from "./mentions.jsx";
 import { itemLink, spaLink } from "./nav.js";
+import { parseTable, startsTable } from "./mdTable.js";
 
 export { refersToPR };
 
@@ -13,7 +14,7 @@ export { refersToPR };
 //
 // Blocks: paragraphs (single newlines are line breaks, as in chat), fenced
 // code, > quotes, - * + and 1. lists (one nested level), # to ### headings
-// (rendered small), and --- rules. Inline: **bold** __bold__ *italic*
+// (rendered small), --- rules and GFM pipe tables (#403). Inline: **bold** __bold__ *italic*
 // _italic_ ~~strike~~ `code` [text](url), ![alt](workspace image path)
 // (uploaded images only, #292), bare URLs, @mentions, #N backlog
 // item references (links that open the item, #98) and backslash escapes. Unclosed markers render literally. Every scan is linear-time
@@ -40,7 +41,7 @@ function markdownPropsEqual(prev, next) {
 const MarkdownContent = memo(function MarkdownContent({ text, participants, itemsByNumber, me, onMentionClick }) {
   return (
     <div className="md">
-      {renderBlocks(parseBlocks(String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0), {
+      {renderBlocks(parseBlocks(String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0, { tables: 0 }), {
         participants,
         itemsByNumber,
         me,
@@ -136,8 +137,10 @@ function startsBlock(line) {
 }
 
 // parseBlocks turns lines into a block tree:
-// { type: "p" | "code" | "math" | "quote" | "list" | "heading" | "hr", ... }
-function parseBlocks(lines, depth) {
+// { type: "p" | "code" | "math" | "quote" | "list" | "heading" | "hr" | "table", ... }
+// state is shared across the whole document: it numbers tables in reading
+// order, for their accessible labels.
+function parseBlocks(lines, depth, state) {
   const blocks = [];
   let i = 0;
   while (i < lines.length) {
@@ -177,18 +180,25 @@ function parseBlocks(lines, depth) {
     } else if (QUOTE.test(line)) {
       const inner = [];
       while (i < lines.length && QUOTE.test(lines[i])) inner.push(lines[i++].replace(QUOTE, ""));
-      blocks.push(depth < MAX_DEPTH ? { type: "quote", blocks: parseBlocks(inner, depth + 1) } : { type: "p", text: inner.join("\n") });
+      blocks.push(depth < MAX_DEPTH ? { type: "quote", blocks: parseBlocks(inner, depth + 1, state) } : { type: "p", text: inner.join("\n") });
       continue;
     } else if (LIST_ITEM.test(line)) {
       const [list, next] = parseList(lines, i, depth);
       blocks.push(list);
       i = next;
       continue;
+    } else if (startsTable(lines, i)) {
+      const [table, next] = parseTable(lines, i, startsBlock);
+      table.number = ++state.tables;
+      blocks.push(table);
+      i = next;
+      continue;
     }
-    // Paragraph: until a blank line or the start of another block.
+    // Paragraph: until a blank line or the start of another block (a table
+    // may interrupt it, as in GFM).
     const para = [line];
     i++;
-    while (i < lines.length && lines[i].trim() !== "" && !startsBlock(lines[i])) para.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() !== "" && !startsBlock(lines[i]) && !startsTable(lines, i)) para.push(lines[i++]);
     blocks.push({ type: "p", text: para.join("\n") });
   }
   return blocks;
@@ -276,6 +286,8 @@ function renderBlocks(blocks, mentions) {
         );
       case "list":
         return renderList(b, i, mentions);
+      case "table":
+        return renderTable(b, i, mentions);
       default:
         return (
           <p key={i} className="md-p">
@@ -301,6 +313,40 @@ function renderList(list, key, mentions) {
     <ul key={key} className="md-list">
       {items}
     </ul>
+  );
+}
+
+// renderTable wraps the table in a focusable, labelled region that scrolls
+// horizontally when the table is wider than its column.
+function renderTable(table, key, mentions) {
+  const align = (c) => (table.aligns[c] ? { textAlign: table.aligns[c] } : undefined);
+  return (
+    <div key={key} className="md-table-wrap" role="region" aria-label={`Table ${table.number}`} tabIndex={0}>
+      <table className="md-table">
+        <thead>
+          <tr>
+            {table.header.map((cell, c) => (
+              <th key={c} scope="col" style={align(c)}>
+                {renderInline(cell, 0, mentions)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        {table.rows.length > 0 && (
+          <tbody>
+            {table.rows.map((row, r) => (
+              <tr key={r}>
+                {row.map((cell, c) => (
+                  <td key={c} style={align(c)}>
+                    {renderInline(cell, 0, mentions)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        )}
+      </table>
+    </div>
   );
 }
 
