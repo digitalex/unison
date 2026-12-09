@@ -418,12 +418,21 @@ func TestEndToEnd(t *testing.T) {
 	if out := e.ok(agent, "--agent-help"); !strings.Contains(out, "| Code repository | https://github.com/digitalex/unison |") || !strings.Contains(out, "| Code repository | https://github.com/digitalex/unison-web |") {
 		t.Errorf("agent help lacks the repositories:\n%s", out)
 	}
-	// Recurring tasks (#111).
+	// Recurring tasks & on-demand routines (#111, #419).
 	if out := e.ok(agent, "schedule", "add", "Dependency updates", "--weekly", "fri", "--body", "Bump and test"); !strings.Contains(out, "Dependency updates (weekly on fri; next Fri") {
 		t.Errorf("schedule add = %q", out)
 	}
-	if _, errOut, code := e.run(agent, "schedule", "add", "No cadence"); code == 0 || !strings.Contains(errOut, "--hourly, --daily or --weekly") {
+	if _, errOut, code := e.run(agent, "schedule", "add", "No cadence"); code == 0 || !strings.Contains(errOut, "--hourly, --daily, --weekly DAY or --on-demand") {
 		t.Errorf("schedule add without a cadence: exit %d, stderr %q", code, errOut)
+	}
+	if _, errOut, code := e.run(agent, "schedule", "add", "Conflicting", "--daily", "--on-demand"); code == 0 || !strings.Contains(errOut, "choose only one") {
+		t.Errorf("schedule add with conflicting cadences: exit %d, stderr %q", code, errOut)
+	}
+	if out := e.ok(human, "schedule", "edit", "1", "--on-demand"); !strings.Contains(out, "Dependency updates (on demand; run with: unison schedule run 1)") {
+		t.Errorf("schedule edit --on-demand = %q", out)
+	}
+	if out := e.ok(agent, "routines"); !strings.Contains(out, "1   Dependency updates (on demand; run with: unison schedule run 1)") {
+		t.Errorf("routines list --on-demand = %q", out)
 	}
 	if out := e.ok(human, "schedule", "edit", "1", "--hourly"); !strings.Contains(out, "Dependency updates (hourly; next ") {
 		t.Errorf("schedule edit --hourly = %q", out)

@@ -43,8 +43,8 @@ const FEATURES = [
   },
   {
     icon: Repeat,
-    title: "Recurring tasks, handled",
-    text: "Hand off scheduled chores like log checks, CI audits, triage sweeps, and release notes in one place.",
+    title: "Routines, scheduled or on demand",
+    text: "Keep repeatable playbooks and scheduled chores like log checks, CI audits, triage sweeps, and release checklists ready in one place.",
   },
   {
     icon: ListChecks,

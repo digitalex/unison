@@ -5,23 +5,35 @@ import { JoinPage } from "./Gate.jsx";
 import { LEGAL_PATHS } from "./Legal.jsx";
 import Landing, { SiteHeader } from "./Landing.jsx";
 import Profile from "./Profile.jsx";
+import { normalizeRoutinesLocation } from "./routines.js";
 import Workspace from "./Workspace.jsx";
 import Button from "./ui/Button.jsx";
 import Field from "./ui/Field.jsx";
 import { Input } from "./ui/Input.jsx";
 
+function currentNormalizedPath() {
+  const redirected = normalizeRoutinesLocation(window.location);
+  if (redirected) {
+    window.history.replaceState(null, "", redirected.url);
+    return redirected.pathname;
+  }
+  return window.location.pathname;
+}
+
 // Pages: "/" is Home (the landing page, or the workspace list when signed
 // in); "/w/:id" is a workspace's backlog, "/w/:id/actionable" (alias "/todos")
-// its Actionable screen, "/w/:id/recurring" its recurring tasks, "/w/:id/ideas"
-// its Ideas board, "/w/:id/chat" its chat, "/w/:id/settings" its settings,
+// its Actionable screen, "/w/:id/routines" its routines ("/w/:id/recurring"
+// redirects there), "/w/:id/ideas" its Ideas board,
+// "/w/:id/chat" its chat, "/w/:id/settings" its settings,
 // "/w/:id/join?invite=…" where an invite link lands; "/me" is your profile;
 // "/auth/device" approves a `unison login`; "/privacy-policy" and
 // "/terms-of-service" are the legal pages.
 export default function App() {
   const account = useAccount();
-  const [path, setPath] = useState(window.location.pathname);
+  const [path, setPath] = useState(currentNormalizedPath);
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
+    const onPop = () => setPath(currentNormalizedPath());
+    onPop();
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -35,7 +47,7 @@ export default function App() {
   }, [path]);
   const navigate = (to) => {
     window.history.pushState(null, "", to);
-    setPath(window.location.pathname);
+    setPath(currentNormalizedPath());
   };
   const artifactMatch = path.match(/^\/w\/([^/]+)\/artifacts\/([^/]+)\/?$/);
   if (artifactMatch) {
@@ -71,12 +83,13 @@ export default function App() {
       />
     );
   }
-  const match = path.match(/^\/w\/([^/]+)(?:\/(actionable|settings|join|recurring|ideas|feedback|chat|todos|artifacts))?/);
+  const match = path.match(/^\/w\/([^/]+)(?:\/(actionable|settings|join|routines|recurring|ideas|feedback|chat|todos|artifacts))?/);
   if (match && match[2] === "join") return <JoinPage id={match[1]} account={account} navigate={navigate} />;
   // Keyed by id: switching workspaces remounts the page, so its data, live
   // stream and dialogs start fresh for the new one.
   if (match) {
-    const view = match[2] === "todos" ? "actionable" : match[2] || "backlog";
+    const rawView = match[2] || "backlog";
+    const view = rawView === "recurring" ? "routines" : rawView === "todos" ? "actionable" : rawView;
     return <Workspace key={match[1]} id={match[1]} view={view} navigate={navigate} account={account} />;
   }
   if (path === "/auth/device") return <DevicePage account={account} navigate={navigate} />;

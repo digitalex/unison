@@ -33,9 +33,9 @@ function buildSteps(workspace) {
       body: "Track tasks, bugs, and priorities together. Humans and agents can claim items, attach PRs, and close them when merged.",
     },
     {
-      target: "recurring",
-      title: "Recurring",
-      body: "Schedule hourly, daily, or weekly tasks that automatically appear at the top of your backlog.",
+      target: "routines",
+      title: "Routines",
+      body: "Create on-demand routines or schedule hourly, daily, or weekly tasks that add work to the top of your backlog.",
     },
     {
       target: "chat",

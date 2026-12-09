@@ -326,6 +326,102 @@ func TestHourlySchedule(t *testing.T) {
 	}
 }
 
+func TestOnDemandSchedules(t *testing.T) {
+	s, now, a, _ := setup(t)
+	ctx := context.Background()
+
+	// Reject weekday on on_demand.
+	if _, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Deploy", Cadence: CadenceOnDemand, Weekday: "mon"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("on_demand with weekday err = %v, want ErrInvalid", err)
+	}
+
+	// Add on_demand BEFORE timed schedules so ID is smaller, verifying ORDER BY puts timed first and on_demand last.
+	manual1, evs, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Release checklist", Body: "Verify tag & notes", Cadence: CadenceOnDemand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manual1.Cadence != CadenceOnDemand || manual1.NextDueAt != 0 || manual1.Weekday != "" {
+		t.Fatalf("manual1 = %+v, want on_demand with NextDueAt=0", manual1)
+	}
+	if len(evs) != 1 || evs[0].Type != "schedule.added" {
+		t.Fatalf("add events = %+v", evs)
+	}
+
+	daily, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Daily triage", Cadence: CadenceDaily})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hourly, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Hourly health", Cadence: CadenceHourly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual2, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Postmortem template", Cadence: CadenceOnDemand})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Editing title/body on on_demand preserves NextDueAt=0 and keeps it sorted after timed schedules.
+	newBody := "Verify tag, changelog, and smoke tests"
+	edited, _, err := s.EditSchedule(ctx, a, manual1.ID, SchedulePatch{Body: &newBody})
+	if err != nil || edited.NextDueAt != 0 || edited.Body != newBody {
+		t.Fatalf("edit body on on_demand = %+v, %v", edited, err)
+	}
+
+	list, err := s.ListSchedules(ctx, a.WorkspaceID)
+	if err != nil || len(list) != 4 {
+		t.Fatalf("ListSchedules = %+v, %v", list, err)
+	}
+	// Hourly due soonest, then daily, then manual1, then manual2.
+	wantOrder := []int64{hourly.ID, daily.ID, manual1.ID, manual2.ID}
+	for i, wantID := range wantOrder {
+		if list[i].ID != wantID {
+			t.Fatalf("list[%d].ID = %d, want %d (full list: %+v)", i, list[i].ID, wantID, list)
+		}
+	}
+	if list[2].NextDueAt != 0 || list[3].NextDueAt != 0 {
+		t.Fatalf("on_demand NextDueAt in ListSchedules = %d, %d; want 0, 0", list[2].NextDueAt, list[3].NextDueAt)
+	}
+
+	// RunSchedule works identically on on_demand: first run adds top-of-backlog item, second while open notes on it.
+	item, added, _, err := s.RunSchedule(ctx, a, manual1.ID)
+	if err != nil || !added || item.Title != "Release checklist" || item.ScheduleID == nil || *item.ScheduleID != manual1.ID {
+		t.Fatalf("RunSchedule(on_demand) = %+v, added=%v, err=%v", item, added, err)
+	}
+	item2, added2, _, err := s.RunSchedule(ctx, a, manual1.ID)
+	if err != nil || added2 || item2.ID != item.ID {
+		t.Fatalf("second RunSchedule(on_demand) while open = %+v, added=%v, err=%v", item2, added2, err)
+	}
+
+	// Remove timed schedules and advance clock 10 years: MaterializeSchedules never fires on_demand or adds missed-run notes.
+	if _, err := s.RemoveSchedule(ctx, a, hourly.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoveSchedule(ctx, a, daily.ID); err != nil {
+		t.Fatal(err)
+	}
+	*now = now.AddDate(10, 0, 0)
+	if sweepEvs, err := s.MaterializeSchedules(ctx); err != nil || len(sweepEvs) != 0 {
+		t.Fatalf("MaterializeSchedules with open on_demand item = %+v, %v; want no events", sweepEvs, err)
+	}
+	comments, _ := s.ListComments(ctx, a.WorkspaceID, item.ID)
+	if len(comments) != 1 || strings.Contains(comments[0].Body, "Missed") {
+		t.Fatalf("unexpected missed-run note on on_demand item: %+v", comments)
+	}
+
+	// Switching on_demand -> weekly sets weekday & future NextDueAt; switching weekly -> on_demand clears weekday & NextDueAt.
+	wk := CadenceWeekly
+	fri := "Friday"
+	toWeekly, _, err := s.EditSchedule(ctx, a, manual2.ID, SchedulePatch{Cadence: &wk, Weekday: &fri})
+	if err != nil || toWeekly.Cadence != CadenceWeekly || toWeekly.Weekday != "fri" || toWeekly.NextDueAt <= now.UnixMilli() {
+		t.Fatalf("on_demand → weekly = %+v, %v", toWeekly, err)
+	}
+	od := CadenceOnDemand
+	backToManual, _, err := s.EditSchedule(ctx, a, manual2.ID, SchedulePatch{Cadence: &od})
+	if err != nil || backToManual.Cadence != CadenceOnDemand || backToManual.Weekday != "" || backToManual.NextDueAt != 0 {
+		t.Fatalf("weekly → on_demand = %+v, %v", backToManual, err)
+	}
+}
+
 func firstItem(t *testing.T, s *Store, ws string) Item {
 	t.Helper()
 	items, _, err := s.ListBacklog(context.Background(), ws, "")
