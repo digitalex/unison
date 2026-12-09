@@ -32,12 +32,12 @@ export function useKeyShortcut(match, onTrigger) {
 
 const SHORTCUTS = [
   { keys: ["1"], label: "Go to Backlog" },
-  { keys: ["2"], label: "Go to Recurring" },
+  { keys: ["2"], label: "Go to Routines" },
   { keys: ["3"], label: "Go to Chat" },
   { keys: ["4"], label: "Go to TODOs" },
   { keys: ["5"], label: "Go to Artifacts" },
   { keys: ["6"], label: "Go to Ideas" },
-  { keys: ["c"], label: "New item (Backlog), recurring task (Recurring), TODO (TODOs), upload artifact (Artifacts), or idea (Ideas)" },
+  { keys: ["c"], label: "New item (Backlog), routine (Routines), TODO (TODOs), upload artifact (Artifacts), or idea (Ideas)" },
   { keys: ["?"], label: "Show or close keyboard shortcuts" },
   { keys: ["Esc"], label: "Close open dialog or thread" },
 ];

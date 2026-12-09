@@ -24,8 +24,8 @@ type projectDefaultSettings struct {
 }
 
 // defaultRoutine is one entry in ~/.unison/defaults/routines.json. Cadence
-// matches POST /api/workspaces/{ws}/schedules ("hourly", "daily", "weekly");
-// Schedule is accepted as a friendly alias for Cadence.
+// matches POST /api/workspaces/{ws}/schedules ("hourly", "daily", "weekly",
+// "on_demand"); Schedule is accepted as a friendly alias for Cadence.
 type defaultRoutine struct {
 	Title    string `json:"title"`
 	Body     string `json:"body,omitempty"`

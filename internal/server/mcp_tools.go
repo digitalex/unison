@@ -895,15 +895,15 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "schedule",
-		Description: "Manage recurring tasks: action=list|add|edit|run|remove.",
+		Description: "Manage workspace routines and recurring tasks: action=list|add|edit|run|remove.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
 		Workspace string  `json:"workspace,omitempty" jsonschema:"Workspace ID (optional if bound)"`
 		Action    string  `json:"action" jsonschema:"One of: list, add, edit, run, remove"`
 		ID        int64   `json:"id,omitempty" jsonschema:"Schedule ID (for edit, run, remove)"`
 		Title     *string `json:"title,omitempty" jsonschema:"Task title"`
 		Body      *string `json:"body,omitempty" jsonschema:"Task body"`
-		Cadence   *string `json:"cadence,omitempty" jsonschema:"Cadence: daily or weekly"`
-		Weekday   *int    `json:"weekday,omitempty" jsonschema:"Weekday index for weekly cadence (0=sun..6=sat)"`
+		Cadence   *string `json:"cadence,omitempty" jsonschema:"Cadence: hourly, daily, weekly, or on_demand"`
+		Weekday   *string `json:"weekday,omitempty" jsonschema:"Weekday for weekly cadence (mon..sun)"`
 	}) (*mcp.CallToolResult, any, error) {
 		ws, err := s.mcpWorkspace(ctx, in.Workspace)
 		if err != nil {
