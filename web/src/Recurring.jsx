@@ -3,6 +3,7 @@ import { Play, Plus, Repeat, Trash2 } from "lucide-react";
 import { itemNum, submitOnModEnter } from "./backlogFormat.js";
 import { itemLink } from "./nav.js";
 import { MentionTextarea } from "./mentions.jsx";
+import { triggerInlineRun } from "./recurringRun.js";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import Button from "./ui/Button.jsx";
 import Dialog from "./ui/Dialog.jsx";
@@ -26,8 +27,9 @@ const WEEKDAYS = [
   ["sun", "Sunday"],
 ];
 
-// cadenceLabel is "Hourly", "Daily" or "Weekly on Mon".
+// cadenceLabel is "Hourly", "Daily", "Weekly on Mon", or "On demand".
 export function cadenceLabel(s) {
+  if (s.cadence === "on_demand") return "On demand";
   if (s.cadence === "hourly") return "Hourly";
   if (s.cadence !== "weekly") return "Daily";
   const day = WEEKDAYS.find(([id]) => id === s.weekday);
@@ -41,6 +43,7 @@ function nextRun(ms) {
 // nextLabel is when a schedule runs next: "next at 3:00 PM" for an hourly
 // one, else "next Tue, Nov 10, 12:00 AM".
 function nextLabel(s) {
+  if (s.cadence === "on_demand" || !s.next_due_at) return "";
   if (s.cadence === "hourly") return `next at ${new Date(s.next_due_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
   return `next ${nextRun(s.next_due_at)}`;
 }
@@ -68,10 +71,21 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
     () => setEditing("new"),
   );
   const [ran, setRan] = useState(null); // Last Run now result: { item, added }.
+  const [running, setRunning] = useState(null); // Schedule id currently running inline.
   // Schedules you added that the server hasn't confirmed yet (#144): shown at
   // once, at the bottom, until the response arrives or the call fails.
   const [adding, setAdding] = useState([]);
   const run = (method, suffix, payload) => call(method, suffix, payload).catch((e) => onError(e.message));
+  const runInline = (e, s) => {
+    e.stopPropagation();
+    return triggerInlineRun({
+      schedule: s,
+      isRunning: running === s.id,
+      setRunning,
+      run,
+      onRan: setRan,
+    });
+  };
   // Saves apply their response at once rather than waiting for the event.
   const add = async (payload) => {
     const temp = { ...payload, id: `pending-${Date.now()}` };
@@ -127,28 +141,45 @@ export default function Recurring({ schedules, setSchedules, call, onError, head
           <p className="recurring-empty">No recurring tasks yet.</p>
         ) : (
           <div className="recurring-list">
-            {schedules.map((s) => (
-              <div key={s.id} className="item recurring">
-                <div
-                  className="row"
-                  onClick={(e) => {
-                    e.currentTarget.querySelector(".row-title").focus();
-                    setEditing(s.id);
-                  }}
-                >
-                  <span className="recurring-marker" aria-hidden="true">
-                    <Repeat />
-                  </span>
-                  <button type="button" className="row-title" aria-haspopup="dialog">
-                    {s.title}
-                  </button>
-                  <span className="chip">{cadenceLabel(s)}</span>
-                  <span className="meta" title={new Date(s.next_due_at).toLocaleString()}>
-                    {nextLabel(s)}
-                  </span>
+            {schedules.map((s) => {
+              const next = nextLabel(s);
+              return (
+                <div key={s.id} className="item recurring">
+                  <div
+                    className="row"
+                    onClick={(e) => {
+                      e.currentTarget.querySelector(".row-title").focus();
+                      setEditing(s.id);
+                    }}
+                  >
+                    <span className="recurring-marker" aria-hidden="true">
+                      <Repeat />
+                    </span>
+                    <button type="button" className="row-title" aria-haspopup="dialog">
+                      {s.title}
+                    </button>
+                    <span className="chip">{cadenceLabel(s)}</span>
+                    {next && (
+                      <span className="meta" title={new Date(s.next_due_at).toLocaleString()}>
+                        {next}
+                      </span>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="small"
+                      className="recurring-run-now"
+                      disabled={running === s.id}
+                      onClick={(e) => runInline(e, s)}
+                      aria-label={`Run ${s.title} now`}
+                    >
+                      <Play aria-hidden="true" />
+                      {running === s.id ? "Running…" : "Run now"}
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             {adding.map((s) => (
               <div key={s.id} className="item recurring item-pending" aria-busy="true">
                 <div className="row">
