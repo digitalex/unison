@@ -25,7 +25,7 @@ func TestNextDue(t *testing.T) {
 		{CadenceHourly, "", time.Date(2026, 10, 28, 15, 0, 0, 0, loc), time.Date(2026, 10, 28, 16, 0, 0, 0, loc)},
 		{CadenceHourly, "", time.Date(2026, 12, 31, 23, 59, 0, 0, loc), time.Date(2027, 1, 1, 0, 0, 0, 0, loc)},
 	} {
-		if got := nextDue(c.now, c.cadence, c.weekday); !got.Equal(c.want) {
+		if got := nextDue(c.now, c.cadence, c.weekday, ""); !got.Equal(c.want) {
 			t.Errorf("nextDue(%v, %s %s) = %v, want %v", c.now, c.cadence, c.weekday, got, c.want)
 		}
 	}
@@ -53,7 +53,7 @@ func TestSchedules(t *testing.T) {
 	if len(evs) != 1 || evs[0].Type != "schedule.added" {
 		t.Errorf("add events = %+v", evs)
 	}
-	if want := nextDue(*now, CadenceDaily, "").UnixMilli(); daily.NextDueAt != want {
+	if want := nextDue(now.In(pacificLocation), CadenceDaily, "", "").UnixMilli(); daily.NextDueAt != want {
 		t.Errorf("next due = %d, want %d", daily.NextDueAt, want)
 	}
 	weekly, _, err := s.AddSchedule(ctx, b, ScheduleInput{Title: "Dependency updates", Cadence: CadenceWeekly, Weekday: "Monday"})
@@ -149,7 +149,7 @@ func TestMaterializeSchedules(t *testing.T) {
 		t.Errorf("same tick again: events %v", got)
 	}
 	list, _ := s.ListSchedules(ctx, a.WorkspaceID)
-	if list[0].NextDueAt != nextDue(*now, CadenceDaily, "").UnixMilli() {
+	if list[0].NextDueAt != nextDue(now.In(pacificLocation), CadenceDaily, "", "").UnixMilli() {
 		t.Errorf("next due = %d, want the next midnight", list[0].NextDueAt)
 	}
 
@@ -275,7 +275,7 @@ func TestHourlySchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := nextDue(*now, CadenceHourly, ""); hourly.NextDueAt != want.UnixMilli() || want.Minute() != 0 || want.Sub(*now) > time.Hour {
+	if want := nextDue(now.In(pacificLocation), CadenceHourly, "", ""); hourly.NextDueAt != want.UnixMilli() || want.Minute() != 0 || want.Sub(*now) > time.Hour {
 		t.Fatalf("next due = %v, want the next top of the hour after %v", time.UnixMilli(hourly.NextDueAt), *now)
 	}
 	nextHour()
@@ -318,10 +318,10 @@ func TestHourlySchedule(t *testing.T) {
 		t.Errorf("new run's first miss: events %v", got)
 	}
 
-	// Switching cadence to hourly drops the weekday.
-	weekly, _, _ := s.AddSchedule(ctx, a, ScheduleInput{Title: "Weekly", Cadence: CadenceWeekly, Weekday: "fri"})
+	// Switching cadence to hourly drops the weekday and time_of_day.
+	weekly, _, _ := s.AddSchedule(ctx, a, ScheduleInput{Title: "Weekly", Cadence: CadenceWeekly, Weekday: "fri", TimeOfDay: "09:30"})
 	h := CadenceHourly
-	if got, _, err := s.EditSchedule(ctx, a, weekly.ID, SchedulePatch{Cadence: &h}); err != nil || got.Weekday != "" || got.Cadence != CadenceHourly {
+	if got, _, err := s.EditSchedule(ctx, a, weekly.ID, SchedulePatch{Cadence: &h}); err != nil || got.Weekday != "" || got.TimeOfDay != "" || got.Cadence != CadenceHourly {
 		t.Errorf("weekly → hourly = %+v, %v", got, err)
 	}
 }
@@ -419,6 +419,94 @@ func TestOnDemandSchedules(t *testing.T) {
 	backToManual, _, err := s.EditSchedule(ctx, a, manual2.ID, SchedulePatch{Cadence: &od})
 	if err != nil || backToManual.Cadence != CadenceOnDemand || backToManual.Weekday != "" || backToManual.NextDueAt != 0 {
 		t.Fatalf("weekly → on_demand = %+v, %v", backToManual, err)
+	}
+}
+
+func TestScheduleTimeOfDay(t *testing.T) {
+	s, now, a, _ := setup(t)
+	ctx := context.Background()
+
+	// Set clock to Wednesday 2026-12-09 09:00:00 Pacific time.
+	*now = time.Date(2026, 12, 9, 9, 0, 0, 0, pacificLocation)
+
+	// Invalid formats and hourly / on_demand + time_of_day are rejected.
+	for _, in := range []ScheduleInput{
+		{Title: "x", Cadence: CadenceHourly, TimeOfDay: "09:30"},
+		{Title: "x", Cadence: CadenceOnDemand, TimeOfDay: "09:30"},
+		{Title: "x", Cadence: CadenceDaily, TimeOfDay: "24:00"},
+		{Title: "x", Cadence: CadenceDaily, TimeOfDay: "12:60"},
+		{Title: "x", Cadence: CadenceDaily, TimeOfDay: "9:5"},
+		{Title: "x", Cadence: CadenceDaily, TimeOfDay: "noon"},
+	} {
+		if _, _, err := s.AddSchedule(ctx, a, in); !errors.Is(err, ErrInvalid) {
+			t.Errorf("AddSchedule(%+v) err = %v, want ErrInvalid", in, err)
+		}
+	}
+
+	// Single-digit hour "9:30" canonicalizes to "09:30" and picks today 09:30 PT (since 09:30 > 09:00).
+	standup, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Standup", Cadence: CadenceDaily, TimeOfDay: "9:30"})
+	if err != nil {
+		t.Fatalf("AddSchedule(9:30): %v", err)
+	}
+	if standup.TimeOfDay != "09:30" {
+		t.Errorf("TimeOfDay = %q, want 09:30", standup.TimeOfDay)
+	}
+	wantToday := time.Date(2026, 12, 9, 9, 30, 0, 0, pacificLocation).UnixMilli()
+	if standup.NextDueAt != wantToday {
+		t.Errorf("NextDueAt = %v, want %v", time.UnixMilli(standup.NextDueAt).In(pacificLocation), time.UnixMilli(wantToday).In(pacificLocation))
+	}
+
+	// Earlier time today ("08:00") advances to tomorrow 08:00 PT.
+	early, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Early", Cadence: CadenceDaily, TimeOfDay: "08:00"})
+	if err != nil {
+		t.Fatalf("AddSchedule(08:00): %v", err)
+	}
+	wantTomorrow := time.Date(2026, 12, 10, 8, 0, 0, 0, pacificLocation).UnixMilli()
+	if early.NextDueAt != wantTomorrow {
+		t.Errorf("early NextDueAt = %v, want %v", time.UnixMilli(early.NextDueAt).In(pacificLocation), time.UnixMilli(wantTomorrow).In(pacificLocation))
+	}
+
+	// Weekly on Wed at 14:15 PT (still in the future today) picks today 14:15 PT;
+	// weekly on Wed at 09:00 PT (exact boundary) advances to next Wed 09:00 PT.
+	wedLater, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Wed afternoon", Cadence: CadenceWeekly, Weekday: "wed", TimeOfDay: "14:15"})
+	if err != nil {
+		t.Fatalf("AddSchedule(wed 14:15): %v", err)
+	}
+	if want := time.Date(2026, 12, 9, 14, 15, 0, 0, pacificLocation).UnixMilli(); wedLater.NextDueAt != want {
+		t.Errorf("wedLater NextDueAt = %v, want %v", time.UnixMilli(wedLater.NextDueAt).In(pacificLocation), time.UnixMilli(want).In(pacificLocation))
+	}
+	wedExact, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Wed exact", Cadence: CadenceWeekly, Weekday: "wed", TimeOfDay: "09:00"})
+	if err != nil {
+		t.Fatalf("AddSchedule(wed 09:00): %v", err)
+	}
+	if want := time.Date(2026, 12, 16, 9, 0, 0, 0, pacificLocation).UnixMilli(); wedExact.NextDueAt != want {
+		t.Errorf("wedExact NextDueAt = %v, want %v", time.UnixMilli(wedExact.NextDueAt).In(pacificLocation), time.UnixMilli(want).In(pacificLocation))
+	}
+
+	// Editing an existing midnight schedule with "00:00" or "" preserves NextDueAt.
+	midnight, _, err := s.AddSchedule(ctx, a, ScheduleInput{Title: "Midnight", Cadence: CadenceDaily})
+	if err != nil {
+		t.Fatalf("AddSchedule(midnight): %v", err)
+	}
+	*now = now.Add(time.Hour)
+	zero := "00:00"
+	editedMidnight, _, err := s.EditSchedule(ctx, a, midnight.ID, SchedulePatch{TimeOfDay: &zero})
+	if err != nil || editedMidnight.NextDueAt != midnight.NextDueAt {
+		t.Errorf("edit midnight with 00:00 = %+v (%v), want preserved NextDueAt %d", editedMidnight, err, midnight.NextDueAt)
+	}
+
+	// Clearing time_of_day with "" resets back to midnight.
+	empty := ""
+	cleared, _, err := s.EditSchedule(ctx, a, standup.ID, SchedulePatch{TimeOfDay: &empty})
+	if err != nil || cleared.TimeOfDay != "" {
+		t.Errorf("clear time_of_day = %+v (%v), want empty TimeOfDay", cleared, err)
+	}
+
+	// Switching a timed daily schedule to on_demand clears time_of_day and NextDueAt.
+	od := CadenceOnDemand
+	switched, _, err := s.EditSchedule(ctx, a, early.ID, SchedulePatch{Cadence: &od})
+	if err != nil || switched.Cadence != CadenceOnDemand || switched.TimeOfDay != "" || switched.NextDueAt != 0 {
+		t.Errorf("daily → on_demand = %+v (%v)", switched, err)
 	}
 }
 
