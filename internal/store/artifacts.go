@@ -423,6 +423,61 @@ func (s *Store) GetArtifactMeta(ctx context.Context, wsID, name string) (*Artifa
 	return a, err
 }
 
+// ArtifactRaw holds the minimal fields needed to serve raw artifact bytes or
+// validate conditional HTTP requests (ETag / If-None-Match) without joining
+// participants or items.
+type ArtifactRaw struct {
+	Name     string
+	MimeType string
+	Size     int64
+	SHA256   string
+}
+
+// GetArtifactHeader returns only the minimal header fields (name, mime_type,
+// size, sha256) for raw artifact serving and 304 Not Modified checks, without
+// reading the data blob or joining participants/items.
+func (s *Store) GetArtifactHeader(ctx context.Context, wsID, name string) (*ArtifactRaw, error) {
+	cleanName, err := ValidArtifactName(name)
+	if err != nil {
+		return nil, err
+	}
+	var a ArtifactRaw
+	err = s.db.QueryRowContext(ctx,
+		`SELECT name, mime_type, size, sha256 FROM artifacts WHERE workspace_id = ? AND lower(name) = lower(?)`,
+		wsID, cleanName,
+	).Scan(&a.Name, &a.MimeType, &a.Size, &a.SHA256)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("artifact %q: %w", cleanName, ErrNotFound)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// GetArtifactContent returns the minimal header fields and raw bytes for
+// serving an artifact, querying the artifacts table directly without joining
+// participants or items.
+func (s *Store) GetArtifactContent(ctx context.Context, wsID, name string) (*ArtifactRaw, []byte, error) {
+	cleanName, err := ValidArtifactName(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	var a ArtifactRaw
+	var data []byte
+	err = s.db.QueryRowContext(ctx,
+		`SELECT name, mime_type, size, sha256, data FROM artifacts WHERE workspace_id = ? AND lower(name) = lower(?)`,
+		wsID, cleanName,
+	).Scan(&a.Name, &a.MimeType, &a.Size, &a.SHA256, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, fmt.Errorf("artifact %q: %w", cleanName, ErrNotFound)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return &a, data, nil
+}
+
 // GetArtifact returns an artifact's metadata and raw bytes by name.
 func (s *Store) GetArtifact(ctx context.Context, wsID, name string) (*Artifact, []byte, error) {
 	cleanName, err := ValidArtifactName(name)
