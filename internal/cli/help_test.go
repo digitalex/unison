@@ -93,12 +93,12 @@ func TestHelpCommandAndSubcommandFlags(t *testing.T) {
 		},
 		{
 			args:      []string{"backlog", "help", "list"},
-			wantInOut: []string{"backlog [list]", "--sort priority|newest|oldest|updated|title"},
+			wantInOut: []string{"backlog [list]", "--sort priority|newest|oldest|updated|title", "--search QUERY"},
 			forbidOut: []string{"backlog delete"},
 		},
 		{
 			args:      []string{"backlog", "list", "--help"},
-			wantInOut: []string{"backlog [list]", "Flags:", "-status", "-section", "-sort"},
+			wantInOut: []string{"backlog [list]", "Flags:", "-status", "-section", "-sort", "-search"},
 		},
 		{
 			args:      []string{"feedback", "add", "--help"},

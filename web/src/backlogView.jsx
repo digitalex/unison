@@ -1,7 +1,12 @@
-import { useCallback, useState } from "react";
-import { ArrowUpDown, ChevronDown, ChevronRight, Layers, ListTodo } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { ArrowUpDown, ChevronDown, ChevronRight, Layers, ListTodo, Search, X } from "lucide-react";
 import { STATUS_LABELS } from "./backlogFormat.js";
 import { SectionIcon } from "./settings/Sections.jsx";
+import Button from "./ui/Button.jsx";
+import { Input } from "./ui/Input.jsx";
+import { filterBacklogItems, handleBacklogSearchKeyDown, matchesBacklogQuery, normalizeBacklogQuery } from "./backlogSearch.js";
+
+export { filterBacklogItems, handleBacklogSearchKeyDown, matchesBacklogQuery, normalizeBacklogQuery };
 
 export const SORT_KEY = "unison.backlog.sort";
 export const GROUP_KEY = "unison.backlog.group";
@@ -307,3 +312,72 @@ export function CollapsibleGroupHead({ expanded, onToggle, status, sectionIcon, 
     </button>
   );
 }
+
+const SEARCH_INPUT_BASE_STYLE = {
+  height: 28,
+  paddingTop: 0,
+  paddingBottom: 0,
+  paddingLeft: "calc(var(--space-xs) + 16px)",
+  borderRadius: "var(--radius-s)",
+  fontSize: "var(--size-xs)",
+  lineHeight: "var(--line-xs)",
+  letterSpacing: "var(--letter-spacing-xs)",
+};
+
+const SEARCH_INPUT_EMPTY_STYLE = {
+  ...SEARCH_INPUT_BASE_STYLE,
+  paddingRight: "var(--space-xs)",
+};
+
+const SEARCH_INPUT_FILLED_STYLE = {
+  ...SEARCH_INPUT_BASE_STYLE,
+  paddingRight: "calc(var(--space-xs) + 18px)",
+};
+
+export function BacklogSearch({ value, onChange, label = "Search backlog", placeholder = "Search…" }) {
+  const inputRef = useRef(null);
+  const hasValue = Boolean(value);
+  return (
+    <span className="backlog-search">
+      <Search className="backlog-search-icon" aria-hidden="true" />
+      <Input
+        ref={inputRef}
+        type="search"
+        aria-label={label}
+        placeholder={placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        style={hasValue ? SEARCH_INPUT_FILLED_STYLE : SEARCH_INPUT_EMPTY_STYLE}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => handleBacklogSearchKeyDown(e, value, onChange)}
+      />
+      {hasValue && (
+        <button
+          type="button"
+          className="backlog-search-clear"
+          aria-label="Clear search"
+          title="Clear search"
+          onClick={() => {
+            onChange("");
+            inputRef.current?.focus();
+          }}
+        >
+          <X aria-hidden="true" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+export function BacklogSearchEmpty({ query, onClear }) {
+  return (
+    <div className="backlog-search-empty" role="status">
+      <p className="backlog-search-empty-text">No items matching "{query}".</p>
+      <Button variant="secondary" size="small" onClick={onClear}>
+        Clear
+      </Button>
+    </div>
+  );
+}
+

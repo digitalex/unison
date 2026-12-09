@@ -678,6 +678,31 @@ func TestBacklogListSort(t *testing.T) {
 	if _, errOut, code := e.run(human, "backlog", "list", "--sort", "bogus"); code == 0 || !strings.Contains(errOut, "unknown sort") {
 		t.Errorf("--sort bogus: code=%d stderr=%q, want non-zero mentioning unknown sort", code, errOut)
 	}
+
+	// --search / ?q= filters case-insensitively across title, body, #number, and linked PR references (#413).
+	e.ok(human, "backlog", "edit", "2", "--body", "Handles OAuth PKCE redirect cleanup")
+	e.ok(human, "backlog", "pr", "3", "https://github.com/digitalex/unison/pull/223")
+	if nums, pos := orderFromJSON("backlog", "list", "--search", "ALPHA"); fmt.Sprint(nums) != "[2]" || fmt.Sprint(pos) != "[2]" {
+		t.Errorf("--search ALPHA nums=%v pos=%v, want [2] keeping canonical position [2]", nums, pos)
+	}
+	if nums, _ := orderFromJSON("backlog", "list", "--search", "pkce redirect"); fmt.Sprint(nums) != "[2]" {
+		t.Errorf("--search body nums=%v, want [2]", nums)
+	}
+	if nums, _ := orderFromJSON("backlog", "list", "--search", "#1"); fmt.Sprint(nums) != "[1]" {
+		t.Errorf("--search #1 nums=%v, want [1]", nums)
+	}
+	if nums, _ := orderFromJSON("backlog", "list", "--search", "unison#223"); fmt.Sprint(nums) != "[3]" {
+		t.Errorf("--search unison#223 nums=%v, want [3]", nums)
+	}
+	if nums, _ := orderFromJSON("backlog", "list", "--search", "#223"); fmt.Sprint(nums) != "[3]" {
+		t.Errorf("--search #223 nums=%v, want [3]", nums)
+	}
+	if nums, _ := orderFromJSON("backlog", "list", "--search", "no-such-item"); len(nums) != 0 {
+		t.Errorf("--search no-such-item nums=%v, want []", nums)
+	}
+	if emptyTxt := e.ok(human, "backlog", "list", "--search", "no-such-item"); !strings.Contains(emptyTxt, `No backlog items matching "no-such-item".`) {
+		t.Errorf("unexpected empty --search output: %q", emptyTxt)
+	}
 }
 
 func TestBacklogNeedsAndPauseCLI(t *testing.T) {

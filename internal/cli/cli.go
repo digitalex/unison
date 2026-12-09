@@ -249,7 +249,7 @@ Sections (optional custom sections alongside Backlog, e.g. Triage, Decisions):
 
 Backlog (items are numbered #1, #2, … per workspace; legacy global IDs also resolve):
   backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all]
-                 [--sort priority|newest|oldest|updated|title]
+                 [--sort priority|newest|oldest|updated|title] [--search QUERY]
   backlog show <id>                  the item, its PR links and unified thread
   backlog add <title> [--body B] [--position N] [--to NAME] [--section SLUG|none]
               [--choice TEXT]... [--close-on-answer|--no-close-on-answer]
@@ -2423,12 +2423,13 @@ func (a *app) backlogList(args []string) error {
 	status := fs.String("status", "", "open, in_progress, paused, done or all (default: queued items)")
 	section := fs.String("section", "", "section slug or id, or all (default: main Backlog)")
 	sortBy := fs.String("sort", "", "view sort order: priority, newest, oldest, updated or title (default: priority)")
+	search := fs.String("search", "", "case-insensitive search query across title, body, #number, and linked PRs")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 0 {
-		return fmt.Errorf("%w: backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all] [--sort priority|newest|oldest|updated|title]", errUsage)
+		return fmt.Errorf("%w: backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all] [--sort priority|newest|oldest|updated|title] [--search QUERY]", errUsage)
 	}
 	q := url.Values{}
 	q.Set("status", *status)
@@ -2437,6 +2438,10 @@ func (a *app) backlogList(args []string) error {
 	}
 	if strings.TrimSpace(*sortBy) != "" {
 		q.Set("sort", strings.TrimSpace(*sortBy))
+	}
+	searchQuery := strings.TrimSpace(*search)
+	if searchQuery != "" {
+		q.Set("q", searchQuery)
 	}
 	var items []store.Item
 	if ok, err := a.call("GET", "/backlog?"+q.Encode(), nil, &items, false); !ok {
@@ -2447,7 +2452,9 @@ func (a *app) backlogList(args []string) error {
 		return err
 	}
 	if len(items) == 0 {
-		if *section != "" && !strings.EqualFold(*section, "none") && !strings.EqualFold(*section, "backlog") && !strings.EqualFold(*section, "all") {
+		if searchQuery != "" {
+			a.printf("No backlog items matching %q.\n", searchQuery)
+		} else if *section != "" && !strings.EqualFold(*section, "none") && !strings.EqualFold(*section, "backlog") && !strings.EqualFold(*section, "all") {
 			a.printf("Section %q is empty.\n", *section)
 		} else {
 			a.printf("The backlog is empty.\n")
