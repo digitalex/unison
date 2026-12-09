@@ -79,7 +79,7 @@ export default function Kanban({ groups, done, sort = "priority", pending, secti
               onClick={() => setRecurringOpen((v) => !v)}
             >
               {recurringExpanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
-              <span>Done (recurring)</span>
+              <span>Done (routines)</span>
               <span className="count">{recurringDone.length}</span>
             </button>
             {recurringExpanded && (

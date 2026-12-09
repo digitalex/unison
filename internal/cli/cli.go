@@ -314,13 +314,14 @@ and promote to backlog):
   feedback delete|rm <id>            delete a feedback report
   feedback enable | disable          turn Send feedback & triage on or off
 
-Recurring tasks (a run comes due at 00:00 server time, or hourly at the top of
-every hour, and is added to the top of the backlog):
-  schedule [list]                    the workspace's recurring tasks
-  schedule add <title> (--hourly | --daily | --weekly DAY) [--body B]
+Routines / Recurring tasks (timed runs come due at 00:00 server time, or hourly
+at the top of every hour, and are added to the top of the backlog; --on-demand
+routines run manually via schedule run):
+  schedule [list]                    the workspace's routines and recurring tasks
+  schedule add <title> (--hourly | --daily | --weekly DAY | --on-demand) [--body B]
                                      DAY is mon, tue, … sun
-  schedule edit <id> [--title T] [--body B] [--hourly | --daily | --weekly DAY]
-  schedule run <id>                  run it now, as if it were due (the next
+  schedule edit <id> [--title T] [--body B] [--hourly | --daily | --weekly DAY | --on-demand]
+  schedule run <id>                  run it now, as if it were due (any next
                                      scheduled run stays)
   schedule remove <id>               (items it already added stay)
 
@@ -520,7 +521,7 @@ func (a *app) dispatch(cmd string, rest []string) error {
 		return a.feedback(rest)
 	case "webhook", "webhooks":
 		return a.webhook(rest)
-	case "schedule", "schedules":
+	case "schedule", "schedules", "routine", "routines":
 		return a.schedule(rest)
 	case "wait":
 		return a.wait(rest)
@@ -1119,6 +1120,9 @@ func (a *app) workspaceLink(args []string) error {
 }
 
 func scheduleLine(sc store.Schedule) string {
+	if sc.Cadence == store.CadenceOnDemand {
+		return fmt.Sprintf("%-3d %s (on demand; run with: unison schedule run %d)", sc.ID, sc.Title, sc.ID)
+	}
 	cadence := sc.Cadence
 	if sc.Cadence == store.CadenceWeekly {
 		cadence = "weekly on " + sc.Weekday
@@ -1139,25 +1143,43 @@ func (a *app) schedule(args []string) error {
 		sub = "list"
 	case "add", "edit", "run", "remove", "rm":
 	default:
-		return fmt.Errorf("%w: schedule [list] | add <title> (--hourly | --daily | --weekly DAY) [--body B] | edit <id> … | run <id> | remove <id>", errUsage)
+		return fmt.Errorf("%w: schedule [list] | add <title> (--hourly | --daily | --weekly DAY | --on-demand) [--body B] | edit <id> … | run <id> | remove <id>", errUsage)
 	}
 	fs := flag.NewFlagSet("schedule "+sub, flag.ContinueOnError)
 	patch := map[string]any{}
+	cadenceFlags := 0
 	if sub == "edit" {
 		fs.Func("title", "new title", func(v string) error { patch["title"] = v; return nil })
 	}
 	if sub == "add" || sub == "edit" {
 		fs.Func("body", "the item body", func(v string) error { patch["body"] = v; return nil })
-		fs.BoolFunc("hourly", "due at the top of every hour", func(string) error { patch["cadence"] = store.CadenceHourly; return nil })
-		fs.BoolFunc("daily", "due every day", func(string) error { patch["cadence"] = store.CadenceDaily; return nil })
+		fs.BoolFunc("hourly", "due at the top of every hour", func(string) error {
+			cadenceFlags++
+			patch["cadence"] = store.CadenceHourly
+			return nil
+		})
+		fs.BoolFunc("daily", "due every day", func(string) error {
+			cadenceFlags++
+			patch["cadence"] = store.CadenceDaily
+			return nil
+		})
 		fs.Func("weekly", "due weekly on DAY (mon … sun)", func(v string) error {
+			cadenceFlags++
 			patch["cadence"], patch["weekday"] = store.CadenceWeekly, v
+			return nil
+		})
+		fs.BoolFunc("on-demand", "manual routine triggered on demand via schedule run", func(string) error {
+			cadenceFlags++
+			patch["cadence"] = store.CadenceOnDemand
 			return nil
 		})
 	}
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
+	}
+	if cadenceFlags > 1 {
+		return fmt.Errorf("%w: choose only one of --hourly, --daily, --weekly DAY or --on-demand", errUsage)
 	}
 	var sc store.Schedule
 	switch {
@@ -1167,7 +1189,7 @@ func (a *app) schedule(args []string) error {
 			return err
 		}
 		if len(list) == 0 {
-			a.printf("No recurring tasks yet. Add one: unison schedule add <title> --hourly | --daily | --weekly DAY\n")
+			a.printf("No recurring tasks yet. Add one: unison schedule add <title> --hourly | --daily | --weekly DAY | --on-demand\n")
 		}
 		for _, sc := range list {
 			a.printf("%s\n", scheduleLine(sc))
@@ -1175,7 +1197,7 @@ func (a *app) schedule(args []string) error {
 		return nil
 	case sub == "add" && len(pos) == 1:
 		if patch["cadence"] == nil {
-			return fmt.Errorf("%w: schedule add <title> needs --hourly, --daily or --weekly DAY", errUsage)
+			return fmt.Errorf("%w: schedule add <title> needs --hourly, --daily, --weekly DAY or --on-demand", errUsage)
 		}
 		patch["title"] = pos[0]
 		if ok, err := a.call("POST", "/schedules", patch, &sc, true); !ok {
@@ -1223,7 +1245,7 @@ func (a *app) schedule(args []string) error {
 		a.printf("Removed recurring task %d.\n", id)
 		return nil
 	}
-	return fmt.Errorf("%w: schedule [list] | add <title> (--hourly | --daily | --weekly DAY) [--body B] | edit <id> … | run <id> | remove <id>", errUsage)
+	return fmt.Errorf("%w: schedule [list] | add <title> (--hourly | --daily | --weekly DAY | --on-demand) [--body B] | edit <id> … | run <id> | remove <id>", errUsage)
 }
 
 func (a *app) workspaceCreate(args []string) error {

@@ -719,7 +719,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
       : me?.open_todos || 0;
   const counts = {
     backlog: mainBacklogItems.filter((it) => it.status !== "done").length,
-    recurring: schedules.length,
+    routines: schedules.length,
     chat: unread,
     actions: me?.open_actions || 0,
     todos: openTodos,
@@ -910,7 +910,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
               error={errorBar}
               onOpenSendFeedback={() => setFeedbackDialogOpen(true)}
             />
-          ) : view === "recurring" ? (
+          ) : view === "routines" || view === "recurring" ? (
             <Recurring workspaceId={id} schedules={schedules} schedulesLoaded={schedulesLoaded} setSchedules={setSchedules} call={call} onError={setError} head={headExtras} error={errorBar} />
           ) : view === "todos" ? (
             <Todos
@@ -1306,7 +1306,7 @@ export function SidebarResizer({ shellRef, width, onWidth }) {
 
 const SCREENS = [
   { id: "backlog", label: "Backlog", Icon: ListTodo, key: "1" },
-  { id: "recurring", label: "Recurring", Icon: Repeat, key: "2" },
+  { id: "routines", label: "Routines", Icon: Repeat, key: "2" },
   { id: "chat", label: "Chat", Icon: MessageCircle, key: "3" },
   { id: "todos", label: "TODOs", Icon: CheckSquare, key: "4" },
   { id: "artifacts", label: "Artifacts", Icon: FileText, key: "5" },

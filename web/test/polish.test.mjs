@@ -634,7 +634,7 @@ test("deep links for threads, schedules, feedback, todos, and custom sections", 
   assert.equal(messageHref(4462, "ws_1", 4450), "/w/ws_1/chat?thread=4450#msg-4462");
   assert.equal(threadHref(4450, "ws_1"), "/w/ws_1/chat?thread=4450");
   assert.equal(ideaHref(7, "ws_1"), "/w/ws_1/ideas?idea=7");
-  assert.equal(scheduleHref(12, "ws_1"), "/w/ws_1/recurring?schedule=12");
+  assert.equal(scheduleHref(12, "ws_1"), "/w/ws_1/routines?schedule=12");
   assert.equal(feedbackHref(9, "ws_1"), "/w/ws_1/feedback?feedback=9");
   assert.equal(todoHref(5, "ws_1"), "/w/ws_1/todos?todo=5");
 

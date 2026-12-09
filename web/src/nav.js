@@ -69,7 +69,7 @@ export function ideaHref(id, workspaceId) {
 }
 
 export function scheduleHref(id, workspaceId) {
-  return `${workspaceBase(workspaceId)}/recurring?schedule=${id}`;
+  return `${workspaceBase(workspaceId)}/routines?schedule=${id}`;
 }
 
 export function feedbackHref(id, workspaceId) {

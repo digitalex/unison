@@ -222,7 +222,7 @@ func normalizeHelpTokens(raw []string) []string {
 		tokens[0] = "idea"
 	case "webhooks":
 		tokens[0] = "webhook"
-	case "schedules":
+	case "schedules", "routine", "routines":
 		tokens[0] = "schedule"
 	case "images":
 		tokens[0] = "image"
