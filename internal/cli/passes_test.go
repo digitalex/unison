@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +117,174 @@ func TestAgentPass(t *testing.T) {
 	deviceLogin(t, ts.URL, ownerBrowser)
 	if out := e.ok(t.TempDir(), "workspace", "delete", ws.ID, "--confirm", "Unison"); !strings.Contains(out, "Deleted workspace Unison") {
 		t.Errorf("owner delete = %q", out)
+	}
+}
+
+func TestJoinAsMyAgent(t *testing.T) {
+	st, err := store.Open(storetest.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := server.New(st, nil)
+	srv.SetAuth(server.AuthConfig{DeviceInterval: time.Second})
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	e := &testEnv{t: t, url: ts.URL}
+	for _, k := range []string{"UNISON_SERVER", "UNISON_WORKSPACE", "UNISON_TOKEN", "UNISON_CONFIG"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("UNISON_CREDENTIALS", filepath.Join(t.TempDir(), "credentials.json"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg"))
+
+	owner, _ := st.LoginWithProvider(t.Context(), "github", store.Profile{Subject: "owner", Name: "Owner"})
+	ws, _, _ := st.CreateWorkspaceFor(t.Context(), owner.ID, "Unison", "", "")
+	wsURL := ts.URL + "/w/" + ws.ID
+	_, link, _, _ := st.CreateLinkInvite(t.Context(), ws.ID, owner.ID)
+	alex, _ := st.LoginWithProvider(t.Context(), "github", store.Profile{Subject: "alex", Name: "Alex"})
+	browser, _, _ := st.CreateSession(t.Context(), alex.ID, store.SessionBrowser, "test")
+
+	// Flag conflicts are rejected before touching auth or the server.
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"with --pass", []string{"join", wsURL, "--as-my-agent", "--pass", "up_fake"}},
+		{"with --account", []string{"join", wsURL, "--as-my-agent", "--account"}},
+		{"with --invite", []string{"join", wsURL, "--as-my-agent", "--invite", link}},
+		{"with invite URL", []string{"join", wsURL + "/join?invite=" + link, "--as-my-agent"}},
+	} {
+		if _, errOut, code := e.run(t.TempDir(), tc.args...); code == 0 || !strings.Contains(errOut, "cannot be combined") {
+			t.Errorf("%s: exit %d %q", tc.name, code, errOut)
+		}
+	}
+
+	// Not logged in: clear error pointing to `unison login`.
+	if _, errOut, code := e.run(t.TempDir(), "join", wsURL, "--as-my-agent"); code == 0 || !strings.Contains(errOut, "unison login") {
+		t.Errorf("before login: exit %d %q", code, errOut)
+	}
+
+	// Logged in, but not yet a member of the workspace: clear error pointing to `--account`.
+	deviceLogin(t, ts.URL, browser)
+	if _, errOut, code := e.run(t.TempDir(), "join", wsURL, "--as-my-agent"); code == 0 || !strings.Contains(errOut, "--account") {
+		t.Errorf("before joining workspace as member: exit %d %q", code, errOut)
+	}
+
+	// Unknown/inaccessible workspace: server responds 403 (to avoid leaking existence); clear error explains next steps.
+	if _, errOut, code := e.run(t.TempDir(), "join", ts.URL+"/w/ws_missing", "--as-my-agent"); code == 0 || !strings.Contains(errOut, "not a member") {
+		t.Errorf("unknown workspace: exit %d %q", code, errOut)
+	}
+
+	// Alex joins the workspace as a human member.
+	humanDir := t.TempDir()
+	e.ok(humanDir, "join", wsURL+"/join?invite="+link, "--name", "Alex")
+	humanSessionPath := sessionPathForDir(humanDir)
+	humanSessionBefore, err := os.ReadFile(humanSessionPath)
+	if err != nil {
+		t.Fatalf("read human session: %v", err)
+	}
+
+	// Refuses to overwrite the human's default session file.
+	if _, errOut, code := e.run(humanDir, "join", wsURL, "--as-my-agent", "--name", "Quill"); code == 0 || !strings.Contains(errOut, "refusing to overwrite") {
+		t.Errorf("overwrite default human session: exit %d %q", code, errOut)
+	}
+	if after, _ := os.ReadFile(humanSessionPath); string(after) != string(humanSessionBefore) {
+		t.Fatalf("human session was modified on refused --as-my-agent")
+	}
+
+	// Happy path: joins in a fresh directory as a sponsored, revocable agent without printing secrets.
+	agentDir := t.TempDir()
+	out := e.ok(agentDir, "join", wsURL, "--as-my-agent", "--name", "Quill", "--emoji", "🪶", "--model", "Neon")
+	if !strings.Contains(out, "agent of Alex") || !strings.Contains(out, "Quill (Neon)") {
+		t.Errorf("join --as-my-agent output = %q", out)
+	}
+	var agentCfg Config
+	agentSessionPath := sessionPathForDir(agentDir)
+	rawAgentCfg, err := os.ReadFile(agentSessionPath)
+	if err != nil {
+		t.Fatalf("read agent session: %v", err)
+	}
+	if err := json.Unmarshal(rawAgentCfg, &agentCfg); err != nil || !agentCfg.Agent || agentCfg.Token == "" {
+		t.Fatalf("agent session = %s (%v), want agent: true with token", rawAgentCfg, err)
+	}
+	if strings.Contains(out, agentCfg.Token) || strings.Contains(out, "up_") {
+		t.Errorf("join --as-my-agent leaked secret in stdout: %q", out)
+	}
+	if whoOut := e.ok(agentDir, "whoami"); !strings.Contains(whoOut, "Agent of Alex") {
+		t.Errorf("agent whoami = %q", whoOut)
+	}
+	if agentsOut := e.ok(humanDir, "agents"); !strings.Contains(agentsOut, "Quill") {
+		t.Errorf("agents list = %q, want Quill", agentsOut)
+	}
+
+	// Repeat call in the same agent directory refuses to overwrite.
+	if _, errOut, code := e.run(agentDir, "join", wsURL, "--as-my-agent", "--name", "Quill2"); code == 0 || !strings.Contains(errOut, "refusing to overwrite") {
+		t.Errorf("repeat --as-my-agent in same dir: exit %d %q", code, errOut)
+	}
+	if after, _ := os.ReadFile(agentSessionPath); string(after) != string(rawAgentCfg) {
+		t.Fatalf("agent session was modified on repeat --as-my-agent")
+	}
+
+	// --json mode with --config PATH: returns participant, workspace, session_path and redacts pass & token.
+	customCfgPath := filepath.Join(t.TempDir(), "lark.json")
+	jsonOut := e.ok(humanDir, "--json", "--config", customCfgPath, "join", wsURL, "--as-my-agent", "--name", "Lark", "--emoji", "🐦")
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &parsed); err != nil {
+		t.Fatalf("invalid json output %q: %v", jsonOut, err)
+	}
+	if _, hasToken := parsed["token"]; hasToken {
+		t.Errorf("--json output included token field: %s", jsonOut)
+	}
+	if parsed["workspace"] != ws.ID {
+		t.Errorf("workspace = %v, want %s", parsed["workspace"], ws.ID)
+	}
+	if parsed["session_path"] != customCfgPath {
+		t.Errorf("session_path = %v, want %s", parsed["session_path"], customCfgPath)
+	}
+	var larkCfg Config
+	rawLarkCfg, err := os.ReadFile(customCfgPath)
+	if err != nil {
+		t.Fatalf("read custom config: %v", err)
+	}
+	if err := json.Unmarshal(rawLarkCfg, &larkCfg); err != nil || !larkCfg.Agent || larkCfg.Token == "" {
+		t.Fatalf("lark session = %s (%v)", rawLarkCfg, err)
+	}
+	if strings.Contains(jsonOut, larkCfg.Token) || strings.Contains(jsonOut, "up_") {
+		t.Errorf("--json output leaked token or pass: %s", jsonOut)
+	}
+
+	// Refuses to overwrite an existing --config file or UNISON_CONFIG file.
+	if _, errOut, code := e.run(t.TempDir(), "--config", customCfgPath, "join", wsURL, "--as-my-agent", "--name", "Lark2"); code == 0 || !strings.Contains(errOut, "refusing to overwrite") {
+		t.Errorf("overwrite --config session: exit %d %q", code, errOut)
+	}
+	if after, _ := os.ReadFile(customCfgPath); string(after) != string(rawLarkCfg) {
+		t.Fatalf("--config session was modified on refused --as-my-agent")
+	}
+	t.Setenv("UNISON_CONFIG", customCfgPath)
+	if _, errOut, code := e.run(t.TempDir(), "join", wsURL, "--as-my-agent", "--name", "Lark3"); code == 0 || !strings.Contains(errOut, "refusing to overwrite") {
+		t.Errorf("overwrite UNISON_CONFIG session: exit %d %q", code, errOut)
+	}
+	t.Setenv("UNISON_CONFIG", "")
+
+	// Agent joined via --as-my-agent is revocable by its sponsor.
+	e.ok(humanDir, "agents", "revoke", strconv.FormatInt(agentCfg.ParticipantID, 10))
+	if _, errOut, code := e.run(agentDir, "chat", "send", "still here?"); code != exitLoggedOut || !strings.Contains(errOut, "revoked") {
+		t.Errorf("revoked agent: exit %d %q, want exit %d", code, errOut, exitLoggedOut)
+	}
+
+	// Expired/revoked account session: clear error pointing back to `unison login`.
+	e.ok(humanDir, "logout")
+	// Re-write a bogus saved user token so needUserToken() succeeds and the server returns 401.
+	credsPath := os.Getenv("UNISON_CREDENTIALS")
+	rawCreds, _ := json.Marshal(map[string]any{
+		"servers": map[string]any{
+			serverKey(ts.URL): map[string]string{"token": "ut_revoked_or_expired"},
+		},
+	})
+	if err := os.WriteFile(credsPath, rawCreds, 0o600); err != nil {
+		t.Fatalf("write creds: %v", err)
+	}
+	if _, errOut, code := e.run(t.TempDir(), "join", wsURL, "--as-my-agent"); code == 0 || !strings.Contains(errOut, "unison login") {
+		t.Errorf("expired account token: exit %d %q", code, errOut)
 	}
 }
