@@ -4192,6 +4192,49 @@ html.reordering * {
   border-top: var(--border-s) solid var(--border);
 }
 
+/* GFM tables (#403): the wrapper is a focusable region that scrolls the table
+   horizontally when it is wider than its column, never the page. */
+.md-table-wrap {
+  align-self: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  margin: 2px 0;
+  overflow-x: auto;
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+}
+
+.md-table-wrap:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: -2px;
+}
+
+.md-table {
+  border-collapse: collapse;
+  font-size: var(--size-s);
+  line-height: var(--line-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.md-table th,
+.md-table td {
+  padding: var(--space-xxs) var(--space-s);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+
+.md-table th {
+  color: var(--text);
+  font-weight: var(--weight-ui-semibold);
+  white-space: nowrap;
+}
+
+.md-table tr + tr td,
+.md-table tbody tr:first-child td {
+  box-shadow: inset 0 var(--border-s) 0 var(--border);
+}
+
 .md-item {
   color: var(--link);
   font-weight: var(--weight-ui-medium);
@@ -6018,6 +6061,7 @@ button.md-mention-chip.md-mention-me:hover {
 
 .artifact-viewer-body {
   padding: var(--space-l);
+  container-type: inline-size;
 }
 
 .artifact-doc {
@@ -6044,6 +6088,24 @@ button.md-mention-chip.md-mention-me:hover {
 .artifact-doc .md-quote,
 .artifact-doc .md-list {
   margin-bottom: var(--space-s);
+}
+
+/* A wide top-level table breaks out of the prose measure, centred on the
+   viewer and capped at its content width (100cqi, not 100vw, so a vertical
+   scrollbar never causes page-level horizontal overflow); wider still, it
+   scrolls inside its wrapper. Narrow tables stay on the prose column, and
+   tables nested in quotes keep their parent's width. */
+.artifact-doc > .md > .md-table-wrap {
+  width: max-content;
+  min-width: 100%;
+  max-width: 100cqi;
+  margin-inline-start: 50%;
+  translate: -50% 0;
+  margin-bottom: var(--space-s);
+}
+
+.artifact-doc > .md > .md-table-wrap > .md-table {
+  width: 100%;
 }
 
 .artifact-source {
