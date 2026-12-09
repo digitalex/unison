@@ -35,6 +35,15 @@ import { ImageUpload, imageUploader } from "./images.jsx";
 import { MentionProvider } from "./mentions.jsx";
 import { ShortcutsDialog, isEditableTarget, shouldIgnoreShortcut } from "./shortcuts.jsx";
 import Tour, { hasSeenTour } from "./Tour.jsx";
+import {
+  INITIAL_ME_STATE,
+  meStateOnError,
+  meStateOnJoined,
+  meStateOnLoaded,
+  meStateOnUnjoined,
+  meStateOnUpdated,
+  resolveWorkspaceView,
+} from "./workspaceAuthState.js";
 
 const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
 const DORMANT_WINDOW_MS = 15 * 60 * 1000;
@@ -198,7 +207,8 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const [joins, setJoins] = useState(0); // bumped on joining: reload everything
   const [workspace, setWorkspace] = useState(null);
   useTabTitle(gate ? "" : workspace?.name);
-  const [me, setMe] = useState(null);
+  const [meState, setMeState] = useState(INITIAL_ME_STATE);
+  const me = meState.me;
   const [participants, setParticipants] = useState([]);
   const stableParticipants = useStableParticipants(participants);
   const [participantsLoaded, setParticipantsLoaded] = useState(false);
@@ -239,8 +249,10 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const [upgradeReady, setUpgradeReady] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const loadedOnce = useRef(false);
+  const epochRef = useRef(0);
+  const prevIdRef = useRef(id);
   const webVersion = useRef(null);
-  const joined = Boolean(me);
+  const joined = meState.status === "joined";
   const visibleScreens = useMemo(
     () => (workspace?.feedback_enabled ? [...SCREENS, FEEDBACK_SCREEN] : SCREENS),
     [Boolean(workspace?.feedback_enabled)],
@@ -284,14 +296,38 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   }, []);
 
   const loaders = {
-    workspace: () => call("GET").then(setWorkspace),
-    participants: () =>
+    workspace: (isCurrent) =>
+      call("GET").then((ws) => {
+        if (isCurrent()) setWorkspace(ws);
+      }),
+    // Dispatch /me right after workspace so join status settles alongside it.
+    // "join_first": a member (or, with privacy off, a visitor) who hasn't joined.
+    me: (isCurrent) =>
+      call("GET", "/me").then(
+        (p) => {
+          if (isCurrent()) setMeState(meStateOnLoaded(p));
+        },
+        (e) => {
+          if (!isCurrent()) return;
+          if (e instanceof ApiError && e.code === "join_first") {
+            setMeState(meStateOnUnjoined());
+            return;
+          }
+          if (!(e instanceof PageUnloadingError) && !isGateError(e) && !(e instanceof ApiError && e.code === "session_expired")) {
+            setMeState((prev) => meStateOnError(prev, e));
+          }
+          return Promise.reject(e);
+        },
+      ),
+    participants: (isCurrent) =>
       call("GET", "/participants").then((list) => {
+        if (!isCurrent()) return;
         setParticipants(list);
         setParticipantsLoaded(true);
       }),
-    messages: () =>
+    messages: (isCurrent) =>
       call("GET", `/messages?limit=${CHAT_PAGE}`).then((fresh) => {
+        if (!isCurrent()) return;
         const prev = messagesNow.current;
         const hasOlder = prev.length > 0 && fresh.length > 0 && prev[0].id < fresh[0].id;
         setMessages((cur) => {
@@ -302,8 +338,9 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
         });
         if (!hasOlder) setHasMoreMessages(fresh.length >= CHAT_PAGE);
       }),
-    activity: () =>
+    activity: (isCurrent) =>
       call("GET", `/activity?limit=${ACTIVITY_PAGE}`).then((fresh) => {
+        if (!isCurrent()) return;
         const prev = activityNow.current;
         const hasOlder = prev.length > 0 && fresh.length > 0 && prev[0].seq < fresh[0].seq;
         setActivity((cur) => {
@@ -315,29 +352,56 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
         if (!hasOlder) setHasMoreActivity(fresh.length >= ACTIVITY_PAGE);
       }),
     // Everything, done items and custom sections included: on load and after a reconnect only.
-    backlog: () => call("GET", "/backlog?status=all&section=all").then(setBacklog),
+    backlog: (isCurrent) =>
+      call("GET", "/backlog?status=all&section=all").then((list) => {
+        if (isCurrent()) setBacklog(list);
+      }),
     // Open and assigned items across main Backlog and custom sections (#105, #919).
-    queued: () => call("GET", "/backlog?section=all").then((queued) => setBacklog((list) => withQueued(list, queued))),
-    sections: () =>
+    queued: (isCurrent) =>
+      call("GET", "/backlog?section=all").then((queued) => {
+        if (isCurrent()) setBacklog((list) => withQueued(list, queued));
+      }),
+    sections: (isCurrent) =>
       call("GET", "/sections").then((list) => {
+        if (!isCurrent()) return;
         setSections(list);
         setSectionsLoaded(true);
       }),
-    webhooks: () => call("GET", "/webhooks").then(setWebhooks),
-    schedules: () => call("GET", "/schedules").then(setSchedules),
-    todos: () =>
+    webhooks: (isCurrent) =>
+      call("GET", "/webhooks").then((list) => {
+        if (isCurrent()) setWebhooks(list);
+      }),
+    schedules: (isCurrent) =>
+      call("GET", "/schedules").then((list) => {
+        if (isCurrent()) setSchedules(list);
+      }),
+    todos: (isCurrent) =>
       call("GET", "/todos?status=all").then((list) => {
+        if (!isCurrent()) return;
         setTodos(list.filter((t) => t.kind !== "section_item"));
         setTodosLoaded(true);
       }),
-    artifacts: () => call("GET", "/artifacts").then(setArtifacts),
+    artifacts: (isCurrent) =>
+      call("GET", "/artifacts").then((list) => {
+        if (isCurrent()) setArtifacts(list);
+      }),
     // Open and promoted ideas: the board shows both.
-    ideas: () => call("GET", "/ideas?status=all").then(setIdeas),
-    feedback: () => call("GET", "/feedback?status=all").then(setFeedback),
-    members: () => call("GET", "/members").then(setMembers),
-    invites: () => call("GET", "/invites").then(setInvites),
-    // "join_first": a member (or, with privacy off, a visitor) who hasn't joined.
-    me: () => call("GET", "/me").then(setMe, (e) => (e instanceof ApiError && e.code === "join_first" ? setMe(null) : Promise.reject(e))),
+    ideas: (isCurrent) =>
+      call("GET", "/ideas?status=all").then((list) => {
+        if (isCurrent()) setIdeas(list);
+      }),
+    feedback: (isCurrent) =>
+      call("GET", "/feedback?status=all").then((list) => {
+        if (isCurrent()) setFeedback(list);
+      }),
+    members: (isCurrent) =>
+      call("GET", "/members").then((m) => {
+        if (isCurrent()) setMembers(m);
+      }),
+    invites: (isCurrent) =>
+      call("GET", "/invites").then((list) => {
+        if (isCurrent()) setInvites(list);
+      }),
   };
   const refused = (e) => {
     if (e instanceof PageUnloadingError) return;
@@ -364,14 +428,21 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
       return;
     }
     state.busy = true;
-    loaders[name]()
+    const epoch = epochRef.current;
+    const isCurrent = () => epoch === epochRef.current;
+    loaders[name](isCurrent)
       .then(() => {
+        if (!isCurrent()) return;
         if (name === "workspace") loadedOnce.current = true;
         setSessionExpired(false);
         setError("");
       })
-      .catch(refused)
+      .catch((e) => {
+        if (!isCurrent()) return;
+        refused(e);
+      })
       .finally(() => {
+        if (!isCurrent()) return;
         state.busy = false;
         if (state.again) {
           state.again = false;
@@ -381,8 +452,9 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   };
   // Everything ("queued" is part of "backlog").
   const loadAll = () => Object.keys(loaders).filter((name) => name !== "queued").forEach(reload);
-  const onJoined = () => {
+  const onJoined = (resp) => {
     setGate(null);
+    setMeState(meStateOnJoined(resp));
     setJoins((n) => n + 1);
   };
 
@@ -396,6 +468,30 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   // Initial load, once we know whether you're signed in.
   useEffect(() => {
     if (!account.ready) return;
+    const switchedWorkspace = prevIdRef.current !== id;
+    if (switchedWorkspace) {
+      prevIdRef.current = id;
+      epochRef.current += 1;
+      loading.current = {};
+      loadedOnce.current = false;
+      tourChecked.current = false;
+      setWorkspace(null);
+      setMeState(INITIAL_ME_STATE);
+      setError("");
+      setParticipants([]);
+      setMessages([]);
+      setActivity([]);
+      setBacklog([]);
+      setSections([]);
+      setTodos([]);
+      setArtifacts([]);
+      setWebhooks([]);
+      setSchedules([]);
+      setIdeas([]);
+      setFeedback([]);
+      setMembers({ members: [] });
+      setInvites([]);
+    }
     setGate(null);
     setParticipantsLoaded(false);
     setSectionsLoaded(false);
@@ -597,9 +693,12 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     return map;
   }, [backlog]);
 
-  if (!account.ready) return <main className="page"><p>Loading…</p></main>;
-  if (gate) return <GatePage gate={gate} account={account} workspaceId={id} onJoined={onJoined} />;
-  if (!workspace) return <main className="page">{error ? <p role="alert">Error: {error}</p> : <p>Loading…</p>}</main>;
+  const shellView = resolveWorkspaceView({ accountReady: account.ready, gate, workspace, meState, error });
+  if (shellView === "loading") return <main className="page"><p>Loading…</p></main>;
+  if (shellView === "gate") return <GatePage gate={gate} account={account} workspaceId={id} onJoined={onJoined} />;
+  if (shellView === "error") {
+    return <main className="page"><p role="alert">Error: {error || meState.error}</p></main>;
+  }
 
   const openActionable =
     todosLoaded && sectionsLoaded && me
@@ -721,7 +820,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
           // The roster's row is the live one: `me` is as of the last load.
           me={participants.find((p) => p.id === me.id) || me}
           call={call}
-          onSaved={(p) => setMe((m) => (m ? { ...m, name: p.name, emoji: p.emoji, status: p.status, model: p.model } : m))}
+          onSaved={(p) => setMeState((prev) => meStateOnUpdated(prev, { name: p.name, emoji: p.emoji, status: p.status, model: p.model }))}
           onClose={() => setEditingMe(false)}
         />
       )}
@@ -1546,7 +1645,7 @@ function HeadExtras({ workspace, call, account, members, settingsLink, onOpenSho
 function JoinCard({ workspaceId, account, onJoined }) {
   const anonymous = (resp) => {
     setToken(workspaceId, resp.token);
-    onJoined();
+    onJoined(resp);
   };
   return (
     <section className="card join-card">

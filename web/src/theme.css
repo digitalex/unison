@@ -2057,6 +2057,10 @@ button.group-head:hover {
   padding: var(--space-xxs) 0;
 }
 
+.recurring-run-now {
+  flex: none;
+}
+
 .recurring-empty {
   padding: var(--space-xs) var(--space-m);
   color: var(--text-muted);

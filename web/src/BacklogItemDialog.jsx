@@ -5,6 +5,7 @@ import { STATUS_LABELS, ago, blockerTitle, blockersOf, hoursLeft, itemNum, name,
 import { ActionLine, REACTIONS, Reactions, withDone, withReaction } from "./Chat.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
 import { itemHref, itemLink, messageLink, spaLink } from "./nav.js";
+import { assignableParticipants } from "./participants.js";
 import { RecurringMarker } from "./Recurring.jsx";
 import { NewTodoDialog, withTodo } from "./Actionable.jsx";
 import Button from "./ui/Button.jsx";
@@ -133,7 +134,7 @@ export function NewItemDialog({ initial, section = null, sections = [], particip
         <Field label="Assignee">
           <Select value={assigneeId} onChange={(e) => setAssigneeId(Number(e.target.value))}>
             <option value={0}>Unassigned</option>
-            {participants.map((p) => (
+            {assignableParticipants(participants).map((p) => (
               <option key={p.id} value={p.id}>
                 {p.emoji} {p.name}
               </option>
@@ -421,7 +422,7 @@ function ItemActions({ item, path, participants, me, run, onDeleted }) {
       {item.status !== "done" && (
         <Select value={item.assignee_id || 0} onChange={changeAssignee} aria-label="Assignee">
           <option value={0}>Unassigned</option>
-          {participants.map((p) => (
+          {assignableParticipants(participants, item.assignee_id).map((p) => (
             <option key={p.id} value={p.id}>
               {p.emoji} {p.name}
             </option>
