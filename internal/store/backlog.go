@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -413,6 +414,63 @@ func compareItemsTitle(a, b Item) int {
 		return c
 	}
 	return cmp.Compare(a.ID, b.ID)
+}
+
+var githubPRRef = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
+
+// MatchesBacklogQuery reports whether it matches query by case-insensitive
+// substring against title, body, per-workspace item number (#N / N), or linked
+// pull request URLs and GitHub PR references (owner/repo#N, repo#N, #N). An
+// empty or whitespace-only query matches every item (#413).
+func MatchesBacklogQuery(it Item, query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(it.Title), q) || strings.Contains(strings.ToLower(it.Body), q) {
+		return true
+	}
+	if num := it.DisplayNumber(); num > 0 {
+		if strings.Contains("#"+strconv.FormatInt(num, 10), q) {
+			return true
+		}
+	}
+	for _, pr := range it.PRs {
+		raw := strings.TrimSpace(pr.URL)
+		if raw == "" {
+			continue
+		}
+		if strings.Contains(strings.ToLower(raw), q) {
+			return true
+		}
+		if m := githubPRRef.FindStringSubmatch(raw); len(m) == 4 {
+			owner := strings.ToLower(m[1])
+			repo := strings.TrimSuffix(strings.ToLower(m[2]), ".git")
+			ref := owner + "/" + repo + "#" + m[3]
+			if strings.Contains(ref, q) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// FilterBacklogItems returns the items matching query in their existing order,
+// without mutating Item.Position (#413).
+func FilterBacklogItems(items []Item, query string) []Item {
+	if strings.TrimSpace(query) == "" {
+		if items == nil {
+			return []Item{}
+		}
+		return items
+	}
+	out := make([]Item, 0, len(items))
+	for _, it := range items {
+		if MatchesBacklogQuery(it, query) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // GetItem returns one backlog item.

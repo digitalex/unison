@@ -11,9 +11,9 @@ import Button from "./ui/Button.jsx";
 // last DONE_RECENT closed items unless expanded.
 const DONE_RECENT = 10;
 
-export default function Kanban({ groups, done, pending, sectionLabel = "Backlog", participants, me, repos, run, reorder, canReorder = true, hintId, created, onOpen, onAdd }) {
+export default function Kanban({ groups, done, pending, sectionLabel = "Backlog", isFiltering = false, participants, me, repos, run, reorder, canReorder = true, hintId, created, onOpen, onAdd }) {
   const [allDone, setAllDone] = useState(false);
-  const shownDone = allDone ? done : done.slice(0, DONE_RECENT);
+  const shownDone = isFiltering || allDone ? done : done.slice(0, DONE_RECENT);
   const cards = (status, list) =>
     reorder.arrange(status, list).map((it) => (
       <KanbanCard
@@ -36,20 +36,25 @@ export default function Kanban({ groups, done, pending, sectionLabel = "Backlog"
     ));
   return (
     <div className="kanban">
-      <Column status="open" label={sectionLabel} count={groups.open.length} add={<AddCard onAdd={onAdd} />}>
+      <Column status="open" label={sectionLabel} count={groups.open.length} add={!isFiltering ? <AddCard onAdd={onAdd} /> : null}>
         {cards("open", groups.open)}
         {pending.map((x) => (
           <PendingCard key={x.id} title={x.title} assigneeId={x.assignee_id} participants={participants} />
         ))}
-        {groups.open.length === 0 && pending.length === 0 && <p className="kanban-empty">Nothing queued.</p>}
+        {groups.open.length === 0 && pending.length === 0 && (
+          <p className="kanban-empty">{isFiltering ? "No matching items." : "Nothing queued."}</p>
+        )}
       </Column>
       <Column status="in_progress" label="In progress" count={groups.in_progress.length}>
         {cards("in_progress", groups.in_progress)}
-        {groups.in_progress.length === 0 && <p className="kanban-empty">Nobody is working on anything.</p>}
+        {groups.in_progress.length === 0 && (
+          <p className="kanban-empty">{isFiltering ? "No matching items." : "Nobody is working on anything."}</p>
+        )}
       </Column>
       <Column status="done" label="Done" count={done.length}>
         {cards("done", shownDone)}
-        {done.length > DONE_RECENT && (
+        {shownDone.length === 0 && isFiltering && <p className="kanban-empty">No matching items.</p>}
+        {!isFiltering && done.length > DONE_RECENT && (
           <Button variant="ghost" className="kanban-more" aria-expanded={allDone} onClick={() => setAllDone(!allDone)}>
             {allDone ? "Show recent" : `Show all ${done.length}`}
           </Button>

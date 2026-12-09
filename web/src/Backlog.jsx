@@ -3,10 +3,13 @@ import { Columns3, GitPullRequest, GripVertical, List, MessageSquare, Plus } fro
 import { ItemDialog, NewItemDialog } from "./BacklogItemDialog.jsx";
 import { STATUS_LABELS, blockerLabel, blockerTitle, blockersOf, itemNum, meta, name, prLabel, useStableParticipants } from "./backlogFormat.js";
 import {
+  BacklogSearch,
+  BacklogSearchEmpty,
   BacklogToolbar,
   CollapsibleGroupHead,
   buildBacklogSectionView,
   buildBacklogStatusView,
+  filterBacklogItems,
   formatStatusLabel,
   useBacklogGroup,
   useBacklogSort,
@@ -29,11 +32,20 @@ const EMPTY_REPOS = [];
 // dialog (also deep-linkable as ?item=12), and dragging reorders. It fills
 // the workspace's main pane: head is the header's shared controls (who's
 // here, Invite), error the workspace's error bar.
-export default function Backlog({ section = null, sections = [], items, allItems = null, messages = [], updateMessages, todos = [], setTodos, artifacts = [], setArtifacts, token = "", onReloadMe, participants, me, workspace, call, onError, head, error }) {
+export default function Backlog({ section = null, sections = [], items, allItems = null, messages = [], updateMessages, todos = [], setTodos, artifacts = [], setArtifacts, token = "", onReloadMe, participants, me, workspace, call, onError, head, error, initialSearch = "" }) {
   const [view, setView] = useBacklogView();
   const [sort, setSort] = useBacklogSort();
   const [groupBy, setGroupBy] = useBacklogGroup();
   const { isExpanded, toggleGroup, expandGroups } = useCollapsedGroups();
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [searchCollapsed, setSearchCollapsed] = useState({});
+  const updateSearchQuery = useCallback((next) => {
+    setSearchQuery(next);
+    setSearchCollapsed({});
+  }, []);
+  const clearSearch = useCallback(() => updateSearchQuery(""), [updateSearchQuery]);
+  const trimmedQuery = searchQuery.trim();
+  const isFiltering = trimmedQuery.length > 0;
   const [creating, setCreating] = useState(false);
   useKeyShortcut(
     (e) => !e.shiftKey && (e.key === "c" || e.key === "C"),
@@ -60,9 +72,17 @@ export default function Backlog({ section = null, sections = [], items, allItems
   const stableParticipants = useStableParticipants(participants);
   const showGroupControl = view === "list" && !section && sections.length > 0;
   const effectiveGroupBy = showGroupControl ? groupBy : "status";
-  const canReorder = sort === "priority" && effectiveGroupBy === "status";
+  const canReorder = sort === "priority" && effectiveGroupBy === "status" && !isFiltering;
   const lookupItems = allItems || items;
-  const { queued, groups, extraStatuses, done } = useMemo(() => buildBacklogStatusView(items, sort), [items, sort]);
+  const visibleItems = useMemo(
+    () => (isFiltering ? filterBacklogItems(items, trimmedQuery) : items),
+    [isFiltering, items, trimmedQuery],
+  );
+  const visibleLookupItems = useMemo(
+    () => (isFiltering ? filterBacklogItems(lookupItems, trimmedQuery) : lookupItems),
+    [isFiltering, lookupItems, trimmedQuery],
+  );
+  const { queued, groups, extraStatuses, done } = useMemo(() => buildBacklogStatusView(visibleItems, sort), [visibleItems, sort]);
   const kanbanGroups = useMemo(
     () => ({
       in_progress: groups.in_progress,
@@ -71,8 +91,22 @@ export default function Backlog({ section = null, sections = [], items, allItems
     [groups.in_progress, queued],
   );
   const sectionView = useMemo(
-    () => (effectiveGroupBy === "section" ? buildBacklogSectionView(lookupItems, sections, sort) : null),
-    [effectiveGroupBy, lookupItems, sections, sort],
+    () => (effectiveGroupBy === "section" ? buildBacklogSectionView(visibleLookupItems, sections, sort) : null),
+    [effectiveGroupBy, visibleLookupItems, sections, sort],
+  );
+  const effectiveIsExpanded = useCallback(
+    (key) => (isFiltering ? !searchCollapsed[key] : isExpanded(key)),
+    [isFiltering, searchCollapsed, isExpanded],
+  );
+  const effectiveToggleGroup = useCallback(
+    (key) => {
+      if (isFiltering) {
+        setSearchCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
+      } else {
+        toggleGroup(key);
+      }
+    },
+    [isFiltering, toggleGroup],
   );
   const reorder = useReorder(view === "kanban" ? kanbanGroups : groups, moveTo, canReorder);
   const openedItem = useOpenItem(openId, lookupItems, closeItem, setNotice);
@@ -148,14 +182,22 @@ export default function Backlog({ section = null, sections = [], items, allItems
     }
   };
   const ids = new Set(lookupItems.map((it) => it.id));
-  const pendingRows = adding.filter((x) => !ids.has(x.realId));
-  const statusPendingRows = pendingRows.filter((x) => (x.section_id || 0) === (section?.id || 0));
+  const rawPendingRows = adding.filter((x) => !ids.has(x.realId));
   useEffect(() => {
-    if (pendingRows.length < adding.length) setAdding(pendingRows);
-  }, [pendingRows.length, adding.length]);
+    if (rawPendingRows.length < adding.length) setAdding(rawPendingRows);
+  }, [rawPendingRows.length, adding.length]);
+  const pendingRows = isFiltering ? filterBacklogItems(rawPendingRows, trimmedQuery) : rawPendingRows;
+  const statusPendingRows = pendingRows.filter((x) => (x.section_id || 0) === (section?.id || 0));
+
+  const usingSectionGroups = view !== "kanban" && effectiveGroupBy === "section" && Boolean(sectionView);
+  const totalMatchCount = usingSectionGroups
+    ? sectionView.activeCount + sectionView.done.length + pendingRows.length
+    : queued.length + done.length + statusPendingRows.length;
+  const showEmptySearch = isFiltering && totalMatchCount === 0;
 
   const screenLabel = section ? section.name : "Backlog";
   const newButtonLabel = section ? `New ${section.name}` : "New item";
+  const searchLabel = section ? `Search ${section.name}` : "Search backlog";
   const headTitle = section ? (
     <span className="section-head-title">
       <SectionIcon icon={section.icon} aria-hidden="true" />
@@ -179,6 +221,7 @@ export default function Backlog({ section = null, sections = [], items, allItems
   return (
     <section className="screen" aria-label={screenLabel}>
       <ScreenHead title={headTitle} tools={toolbar}>
+        <BacklogSearch value={searchQuery} onChange={updateSearchQuery} label={searchLabel} />
         {head}
         <Button variant="primary" size="small" onClick={() => setCreating(true)} aria-haspopup="dialog" aria-label={newButtonLabel}>
           <Plus aria-hidden="true" />
@@ -186,7 +229,7 @@ export default function Backlog({ section = null, sections = [], items, allItems
         </Button>
       </ScreenHead>
       {error}
-      <div className={view === "kanban" ? "screen-body kanban-body" : "screen-body"}>
+      <div className={view === "kanban" && !showEmptySearch ? "screen-body kanban-body" : "screen-body"}>
         {notice && (
           <p role="status" className="error-bar notice-bar">
             {notice}{" "}
@@ -202,23 +245,27 @@ export default function Backlog({ section = null, sections = [], items, allItems
           {reorder.announcement}
         </p>
 
-        {view === "kanban" ? (
+        {showEmptySearch ? (
+          <BacklogSearchEmpty query={trimmedQuery} onClear={clearSearch} />
+        ) : view === "kanban" ? (
           <Kanban
             groups={kanbanGroups}
             {...{ done, me, repos, run, reorder, canReorder, hintId, created }}
+            isFiltering={isFiltering}
             sectionLabel={screenLabel}
             participants={stableParticipants}
             pending={statusPendingRows}
             onOpen={openItem}
             onAdd={create}
           />
-        ) : effectiveGroupBy === "section" && sectionView ? (
+        ) : usingSectionGroups ? (
           <SectionGroupList
             sectionView={sectionView}
             pendingRows={pendingRows}
+            isFiltering={isFiltering}
             participants={stableParticipants}
-            isExpanded={isExpanded}
-            onToggle={toggleGroup}
+            isExpanded={effectiveIsExpanded}
+            onToggle={effectiveToggleGroup}
             renderRows={rows}
           />
         ) : (
@@ -228,9 +275,10 @@ export default function Backlog({ section = null, sections = [], items, allItems
             extraStatuses={extraStatuses}
             done={done}
             pendingRows={statusPendingRows}
+            isFiltering={isFiltering}
             participants={stableParticipants}
-            isExpanded={isExpanded}
-            onToggle={toggleGroup}
+            isExpanded={effectiveIsExpanded}
+            onToggle={effectiveToggleGroup}
             renderRows={rows}
           />
         )}
@@ -313,23 +361,31 @@ function ViewSwitch({ view, onChange }) {
   );
 }
 
-function StatusGroupList({ queued, groups, extraStatuses, done, pendingRows, participants, isExpanded, onToggle, renderRows }) {
+function StatusGroupList({ queued, groups, extraStatuses, done, pendingRows, isFiltering = false, participants, isExpanded, onToggle, renderRows }) {
+  const showInProgress = !isFiltering || groups.in_progress.length > 0;
+  const showOpen = !isFiltering || groups.open.length > 0 || pendingRows.length > 0;
+  const showDone = !isFiltering || done.length > 0;
   const inProgressOpen = isExpanded("in_progress");
   const openExpanded = isExpanded("open");
   const doneExpanded = isExpanded("done");
   return (
     <>
-      <CollapsibleGroupHead
-        expanded={inProgressOpen}
-        onToggle={() => onToggle("in_progress")}
-        status="in_progress"
-        label="In progress"
-        count={groups.in_progress.length}
-      />
-      {inProgressOpen && renderRows("in_progress", groups.in_progress)}
+      {showInProgress && (
+        <>
+          <CollapsibleGroupHead
+            expanded={inProgressOpen}
+            onToggle={() => onToggle("in_progress")}
+            status="in_progress"
+            label="In progress"
+            count={groups.in_progress.length}
+          />
+          {inProgressOpen && renderRows("in_progress", groups.in_progress)}
+        </>
+      )}
 
       {extraStatuses.map((status) => {
         const list = groups[status] || [];
+        if (isFiltering && list.length === 0) return null;
         const expanded = isExpanded(status);
         return (
           <Fragment key={status}>
@@ -345,43 +401,53 @@ function StatusGroupList({ queued, groups, extraStatuses, done, pendingRows, par
         );
       })}
 
-      <CollapsibleGroupHead
-        expanded={openExpanded}
-        onToggle={() => onToggle("open")}
-        status="open"
-        label="Open"
-        count={groups.open.length}
-      />
-      {openExpanded && (
+      {showOpen && (
         <>
-          {queued.length === 0 && pendingRows.length === 0 && <p className="empty-row">Nothing queued.</p>}
-          {renderRows("open", groups.open)}
-          {pendingRows.map((x) => (
-            <PendingRow key={x.id} title={x.title} assigneeId={x.assignee_id} participants={participants} />
-          ))}
+          <CollapsibleGroupHead
+            expanded={openExpanded}
+            onToggle={() => onToggle("open")}
+            status="open"
+            label="Open"
+            count={groups.open.length}
+          />
+          {openExpanded && (
+            <>
+              {!isFiltering && queued.length === 0 && pendingRows.length === 0 && <p className="empty-row">Nothing queued.</p>}
+              {renderRows("open", groups.open)}
+              {pendingRows.map((x) => (
+                <PendingRow key={x.id} title={x.title} assigneeId={x.assignee_id} participants={participants} />
+              ))}
+            </>
+          )}
         </>
       )}
 
-      <CollapsibleGroupHead
-        expanded={doneExpanded}
-        onToggle={() => onToggle("done")}
-        status="done"
-        label="Done"
-        count={done.length}
-      />
-      {doneExpanded && renderRows("done", done)}
+      {showDone && (
+        <>
+          <CollapsibleGroupHead
+            expanded={doneExpanded}
+            onToggle={() => onToggle("done")}
+            status="done"
+            label="Done"
+            count={done.length}
+          />
+          {doneExpanded && renderRows("done", done)}
+        </>
+      )}
     </>
   );
 }
 
-function SectionGroupList({ sectionView, pendingRows, participants, isExpanded, onToggle, renderRows }) {
+function SectionGroupList({ sectionView, pendingRows, isFiltering = false, participants, isExpanded, onToggle, renderRows }) {
   const { activeCount, sectionGroups, done } = sectionView;
+  const showDone = !isFiltering || done.length > 0;
   const doneExpanded = isExpanded("done");
   return (
     <>
       {sectionGroups.map((group) => {
-        const expanded = isExpanded(group.key);
         const groupPending = pendingRows.filter((x) => (x.section_id || 0) === group.sectionId);
+        if (isFiltering && group.items.length === 0 && groupPending.length === 0) return null;
+        const expanded = isExpanded(group.key);
         return (
           <Fragment key={group.key}>
             <CollapsibleGroupHead
@@ -395,7 +461,7 @@ function SectionGroupList({ sectionView, pendingRows, participants, isExpanded, 
             />
             {expanded && (
               <>
-                {group.isBacklog && activeCount === 0 && pendingRows.length === 0 && <p className="empty-row">Nothing queued.</p>}
+                {!isFiltering && group.isBacklog && activeCount === 0 && pendingRows.length === 0 && <p className="empty-row">Nothing queued.</p>}
                 {renderRows(group.key, group.items)}
                 {groupPending.map((x) => (
                   <PendingRow key={x.id} title={x.title} assigneeId={x.assignee_id} participants={participants} />
@@ -406,14 +472,18 @@ function SectionGroupList({ sectionView, pendingRows, participants, isExpanded, 
         );
       })}
 
-      <CollapsibleGroupHead
-        expanded={doneExpanded}
-        onToggle={() => onToggle("done")}
-        status="done"
-        label="Done"
-        count={done.length}
-      />
-      {doneExpanded && renderRows("done", done)}
+      {showDone && (
+        <>
+          <CollapsibleGroupHead
+            expanded={doneExpanded}
+            onToggle={() => onToggle("done")}
+            status="done"
+            label="Done"
+            count={done.length}
+          />
+          {doneExpanded && renderRows("done", done)}
+        </>
+      )}
     </>
   );
 }

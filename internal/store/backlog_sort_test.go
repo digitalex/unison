@@ -124,3 +124,81 @@ func TestSortBacklogItems(t *testing.T) {
 		}
 	})
 }
+
+func TestFilterBacklogItems(t *testing.T) {
+	items := []Item{
+		{
+			ID:       101,
+			Number:   1,
+			Title:    "Add Backlog search input",
+			Body:     "Support real-time filtering in List and Kanban views.",
+			Status:   StatusOpen,
+			Position: 1,
+		},
+		{
+			ID:       102,
+			Number:   42,
+			Title:    "OAuth PKCE callback cleanup",
+			Body:     "Normalize redirect URI port handling.",
+			Status:   StatusInProgress,
+			Position: 2,
+			PRs: []ItemPR{
+				{ID: 1, ItemID: 102, URL: "https://github.com/DigitalEx/Unison/pull/223"},
+			},
+		},
+		{
+			ID:     103,
+			Number: 9,
+			Title:  "Nightly Vacuum Run",
+			Body:   "Completed recurring maintenance check.",
+			Status: StatusDone,
+			PRs: []ItemPR{
+				{ID: 2, ItemID: 103, URL: "https://github.com/acme/ops.git/pull/77"},
+			},
+		},
+	}
+
+	numsOf := func(list []Item) []int64 {
+		out := make([]int64, len(list))
+		for i, it := range list {
+			out[i] = it.DisplayNumber()
+		}
+		return out
+	}
+
+	cases := []struct {
+		query string
+		want  []int64
+	}{
+		{"", []int64{1, 42, 9}},
+		{"   \t  ", []int64{1, 42, 9}},
+		{"KANBAN", []int64{1}},
+		{"  backlog search  ", []int64{1}},
+		{"redirect uri", []int64{42}},
+		{"#42", []int64{42}},
+		{"42", []int64{42}},
+		{"#1", []int64{1}},
+		{"https://github.com/digitalex/unison/pull/223", []int64{42}},
+		{"digitalex/unison#223", []int64{42}},
+		{"unison#223", []int64{42}},
+		{"#223", []int64{42}},
+		{"ops#77", []int64{9}},
+		{"acme/ops#77", []int64{9}},
+		{"#77", []int64{9}},
+		{"no-such-match", []int64{}},
+	}
+
+	for _, tc := range cases {
+		got := FilterBacklogItems(items, tc.query)
+		if got == nil {
+			t.Fatalf("FilterBacklogItems(%q) returned nil slice; want non-nil []Item", tc.query)
+		}
+		if !slices.Equal(numsOf(got), tc.want) {
+			t.Errorf("FilterBacklogItems(%q) = %v, want %v", tc.query, numsOf(got), tc.want)
+		}
+	}
+
+	if empty := FilterBacklogItems(nil, ""); empty == nil || len(empty) != 0 {
+		t.Errorf("FilterBacklogItems(nil, \"\") = %v, want non-nil empty slice", empty)
+	}
+}

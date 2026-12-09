@@ -398,12 +398,13 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "backlog_list",
-		Description: "List prioritized backlog items (optional status, section, and sort filters).",
+		Description: "List prioritized backlog items (optional status, section, sort, and search filters).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
 		Workspace string `json:"workspace,omitempty" jsonschema:"Workspace ID (optional if bound)"`
 		Status    string `json:"status,omitempty" jsonschema:"Filter: open, in_progress, paused, done, all"`
 		Section   string `json:"section,omitempty" jsonschema:"Section slug or all"`
 		Sort      string `json:"sort,omitempty" jsonschema:"Sort: priority, newest, oldest, updated, title"`
+		Query     string `json:"q,omitempty" jsonschema:"Search query matching title, body, #number, or linked PR"`
 	}) (*mcp.CallToolResult, any, error) {
 		ws, err := s.mcpWorkspace(ctx, in.Workspace)
 		if err != nil {
@@ -419,6 +420,9 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 		}
 		if in.Sort != "" {
 			q.Set("sort", in.Sort)
+		}
+		if in.Query != "" {
+			q.Set("q", in.Query)
 		}
 		if enc := q.Encode(); enc != "" {
 			path += "?" + enc
