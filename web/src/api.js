@@ -44,7 +44,7 @@ export class ApiError extends Error {
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function api(method, path, { body, token } = {}) {
+export async function api(method, path, { body, token, signal } = {}) {
   const headers = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -57,6 +57,7 @@ export async function api(method, path, { body, token } = {}) {
     redirect: "manual",
     body: body === undefined ? undefined : JSON.stringify(body),
   };
+  if (signal) opts.signal = signal;
   let resp;
   try {
     resp = await fetch(path, opts);
