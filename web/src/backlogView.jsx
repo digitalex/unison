@@ -217,7 +217,7 @@ export function isGroupExpanded(collapsedMap, key) {
   if (Object.prototype.hasOwnProperty.call(collapsedMap, key)) {
     return !collapsedMap[key];
   }
-  return key !== "done";
+  return key !== "done" && key !== "done_recurring";
 }
 
 export function useCollapsedGroups() {
