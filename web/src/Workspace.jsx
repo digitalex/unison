@@ -37,6 +37,7 @@ import { ShortcutsDialog, isEditableTarget, shouldIgnoreShortcut } from "./short
 import Tour, { hasSeenTour } from "./Tour.jsx";
 import {
   INITIAL_ME_STATE,
+  isChatVisible,
   meStateOnError,
   meStateOnJoined,
   meStateOnLoaded,
@@ -44,6 +45,7 @@ import {
   meStateOnUpdated,
   resolveWorkspaceView,
 } from "./workspaceAuthState.js";
+import { rememberSeen, storedSeen } from "./chatRead.js";
 
 const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
 const DORMANT_WINDOW_MS = 15 * 60 * 1000;
@@ -241,7 +243,10 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   sectionsNow.current = sections;
   const screens = useScreens(id, view, sectionSlug, navigate, backlogNow, sectionsNow);
   const { shown: shownMessage, thread: requestedThread } = useChatDeepLink(screens.show);
-  const { unread, newAfter } = useChatUnread(id, messages, me, view === "chat", call);
+  // Chat marks messages read only once it is on screen: not while the
+  // workspace loads, is gated, or you haven't joined (#433).
+  const chatVisible = isChatVisible(view, { accountReady: account.ready, gate, workspace, meState });
+  const { unread, newAfter } = useChatUnread(id, messages, me, chatVisible, call);
   const [mention, setMention] = useState(null); // A name to start a chat message with.
   const [error, setError] = useState("");
   const [editingMe, setEditingMe] = useState(false); // MeDialog is open
@@ -1062,8 +1067,7 @@ function useScreens(id, view, sectionSlug, navigate, backlogNow, sectionsNow) {
 // first paint. newAfter is the newest message you had seen when you opened
 // chat: later ones are new to you.
 function useChatUnread(workspaceId, messages, me, active, call) {
-  const seenKey = `unison.chat.seen.${workspaceId}`;
-  const [seenId, setSeenId] = useState(() => storedNumber(seenKey));
+  const [seenId, setSeenId] = useState(() => storedSeen(workspaceId));
   const [seenAtOpen, setSeenAtOpen] = useState(null);
   const [serverId, setServerId] = useState(null); // The server's marker, once fetched.
   const latestId = messages.reduce((max, m) => Math.max(max, m.id), 0);
@@ -1077,22 +1081,23 @@ function useChatUnread(workspaceId, messages, me, active, call) {
           if (!r) return;
           setServerId(r.up_to || 0);
           setSeenId((s) => Math.max(s, r.up_to || 0));
+          // Keep the cached marker in step, so the next first paint (and
+          // other tabs) start from it (#433).
+          rememberSeen(workspaceId, r.up_to || 0);
         })
         .catch(() => {});
     fetchRead();
     window.addEventListener("focus", fetchRead);
     return () => window.removeEventListener("focus", fetchRead);
-  }, [call, me?.id]);
+  }, [call, me?.id, workspaceId]);
   // Before the effect below marks everything seen.
   useEffect(() => setSeenAtOpen(active ? seenId : null), [active]);
   useEffect(() => {
     if (active && latestId > seenId) {
-      try {
-        localStorage.setItem(seenKey, String(latestId));
-      } catch {}
+      rememberSeen(workspaceId, latestId);
       setSeenId(latestId);
     }
-  }, [active, latestId, seenId, seenKey]);
+  }, [active, latestId, seenId, workspaceId]);
   // Tell the server when you have read further than it knows (this also
   // uploads what this browser had read before the marker moved there).
   useEffect(() => {
@@ -1106,14 +1111,6 @@ function useChatUnread(workspaceId, messages, me, active, call) {
     unread: messages.filter((m) => m.id > seenId && m.author_id !== me?.id).length,
     newAfter: seenAtOpen ?? seenId,
   };
-}
-
-function storedNumber(key) {
-  try {
-    return Number(localStorage.getItem(key)) || 0;
-  } catch {
-    return 0;
-  }
 }
 
 // messageFromURL reads a deep link to a chat message: #msg-12 or ?msg=12.
