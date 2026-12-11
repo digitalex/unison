@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, CheckSquare, CircleAlert, Ellipsis, GitPullRequest, MessagesSquare, Pencil, Plus, Trash2, X } from "lucide-react";
 import { ArtifactTypeIcon, UploadArtifactDialog, formatArtifactSize, withArtifact } from "./Artifacts.jsx";
 import { STATUS_LABELS, ago, blockerTitle, blockersOf, hoursLeft, itemNum, name, submitOnModEnter, useStableParticipants } from "./backlogFormat.js";
@@ -1213,12 +1213,25 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
 
   const confirmed = merged.filter((m) => !removing.includes(entryKey(m)));
   const shown = pending.length ? [...confirmed, ...pending] : confirmed;
+
+  // Once the thread has loaded, show its latest entries (#431): scroll the
+  // dialog to the bottom, unless a #comment-N link points into it.
+  const section = useRef(null);
+  const scrolled = useRef(false);
+  const loaded = entries !== null;
+  useLayoutEffect(() => {
+    if (scrolled.current || !loaded) return;
+    scrolled.current = true;
+    if (shown.length === 0 || /^#comment-\d+$/.test(window.location.hash)) return;
+    const body = section.current?.closest(".dialog-body");
+    if (body) body.scrollTop = body.scrollHeight;
+  }, [loaded, shown.length]);
   const rootMessage = confirmed.find((m) => !m.legacy && !m.parent_id) || confirmed.find((m) => !m.legacy) || null;
   const hasMixedLegacy = confirmed.some((m) => m.legacy) && confirmed.some((m) => !m.legacy);
 
   return (
     <MentionProvider onMentionClick={insertMention}>
-      <section className="detail-section item-thread">
+      <section className="detail-section item-thread" ref={section}>
         <div className="item-thread-head">
           <h3>
             Thread {shown.length > 0 && <span className="muted">({shown.length})</span>}
