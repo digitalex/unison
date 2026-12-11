@@ -650,7 +650,7 @@ function Composer({ workspaceId, parent, items, send: post, mention, onMentioned
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) send(e);
         }}
-        rows={parent ? 2 : 3}
+        rows={3}
         placeholder={placeholder}
       />
       <div className="composer-foot">
