@@ -46,6 +46,13 @@ export function resolveWorkspaceView({ accountReady, gate, workspace, meState, e
   return "joined";
 }
 
+// isChatVisible says whether the chat screen is actually on screen: the
+// view is chat and the workspace shell is rendered for a joined participant
+// (#433). Before that, messages that arrive must not be marked read.
+export function isChatVisible(view, { accountReady, gate, workspace, meState }) {
+  return view === "chat" && resolveWorkspaceView({ accountReady, gate, workspace, meState, error: "" }) === "joined";
+}
+
 export function isAbortError(err) {
   return Boolean(err && (err.name === "AbortError" || err.code === 20));
 }
