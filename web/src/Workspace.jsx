@@ -19,7 +19,7 @@ import { ago, itemNum, useStableParticipants } from "./backlogFormat.js";
 import Ideas from "./Ideas.jsx";
 import Recurring from "./Recurring.jsx";
 import Todos, { isTodoActive, withTodo } from "./Todos.jsx";
-import { repoName } from "./repos.js";
+import { repoLabels } from "./repos.js";
 import { NotifyRow } from "./settings/Notifications.jsx";
 import SettingsPage from "./settings/SettingsPage.jsx";
 import { SectionIcon, withSection } from "./settings/Sections.jsx";
@@ -1321,6 +1321,7 @@ function SectionHeading({ title, count, open, onToggle, ariaControls }) {
 // then settings and your account at the bottom.
 function Sidebar({ workspace, screensList = SCREENS, sections = [], sectionCounts = {}, view, joined, live, counts, screens, account, onOpenShortcuts, onStartTour, onSendFeedback, navigate, participants, people, reviews, call, resizer = null }) {
   const repos = workspace.repos || [];
+  const repoLabelList = repoLabels(repos.map((r) => r.url));
   const links = workspace.links || [];
   const [editingLink, setEditingLink] = useState(null); // A link, or "new".
   const height = useWindowHeight();
@@ -1450,11 +1451,11 @@ function Sidebar({ workspace, screensList = SCREENS, sections = [], sectionCount
                     </a>
                   </li>
                 )}
-                {repos.map((r) => (
+                {repos.map((r, i) => (
                   <li key={r.id}>
                     <a className="nav-link" href={r.url} target="_blank" rel="noreferrer" title={`Repository: ${r.url}`}>
                       <FolderGit2 aria-hidden="true" />
-                      <span className="nav-text">{repoName(r.url)}</span>
+                      <span className="nav-text">{repoLabelList[i]}</span>
                       <ArrowUpRight className="nav-ext" aria-label="(opens in a new tab)" />
                     </a>
                   </li>
