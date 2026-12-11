@@ -252,7 +252,7 @@ export default function Chat({ workspaceId, messages, activity = [], updateMessa
                 <X aria-hidden="true" />
               </Button>
             </header>
-            <ThreadLog key={thread.id} replies={replies.get(thread.id) || []}>
+            <ThreadLog key={thread.id} replies={replies.get(thread.id) || []} deepLinked={shownParent === thread.id}>
               <Message {...messageProps(thread, thread)} />
               <div className="thread-replies">
                 {(replies.get(thread.id) || []).map((r) => (
@@ -412,17 +412,30 @@ function useThreadsRead(thread, replies) {
 
 // ThreadLog scrolls the thread panel to its latest reply when the thread
 // opens and when a reply arrives.
-function ThreadLog({ replies, children }) {
-  const end = useRef(null);
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest" });
+// ThreadLog scrolls a thread (#431): to the bottom when it opens, unless a
+// link shows one of its replies (deepLinked; useShowMessage scrolls to
+// that), and to each new reply while you are at or near the bottom.
+function ThreadLog({ replies, deepLinked = false, children }) {
+  const log = useRef(null);
+  const atBottom = useRef(!deepLinked);
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [replies.length]);
+  const onScroll = () => {
+    const el = log.current;
+    if (el) atBottom.current = isNearBottom(el);
+  };
   return (
-    <div className="thread-log">
+    <div className="thread-log" ref={log} onScroll={onScroll}>
       {children}
-      <div ref={end} />
     </div>
   );
+}
+
+// isNearBottom says whether a scroller is within a line or two of its end.
+function isNearBottom(el, slack = 48) {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= slack;
 }
 
 // useOpenShownThread opens the thread of the shown message when it is a
