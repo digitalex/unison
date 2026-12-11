@@ -2932,8 +2932,12 @@ html.resizing * {
 
 .hint {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-muted);
   font-size: var(--size-xxs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .replying {
