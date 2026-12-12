@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Bot, CheckSquare, ChevronDown, Compass, FileText, Flag, FolderGit2, Globe, Keyboard, KeyRound, LayoutGrid, Lightbulb, Link2, ListTodo, MessageCircle, MessageSquarePlus, Pencil, Plus, RefreshCw, Repeat, Settings, UserPlus } from "lucide-react";
+import { ArrowUpRight, Bot, ChevronDown, CircleCheck, Compass, FileText, Flag, FolderGit2, Globe, Keyboard, KeyRound, LayoutGrid, Lightbulb, Link2, ListTodo, MessageCircle, MessageSquarePlus, Pencil, Plus, RefreshCw, Repeat, Settings, UserPlus } from "lucide-react";
 import { ApiError, PageUnloadingError, getToken, setToken, workspaceApi } from "./api.js";
 import { AccountMenu } from "./Account.jsx";
 import { markSeen } from "./activity.js";
@@ -18,7 +18,7 @@ import { agentStatus } from "./agents.js";
 import { ago, itemNum, useStableParticipants } from "./backlogFormat.js";
 import Ideas from "./Ideas.jsx";
 import Recurring from "./Recurring.jsx";
-import Todos, { isTodoActive, withTodo } from "./Todos.jsx";
+import Actionable, { openActionableCount, withTodo } from "./Actionable.jsx";
 import { repoLabels } from "./repos.js";
 import { NotifyRow } from "./settings/Notifications.jsx";
 import SettingsPage from "./settings/SettingsPage.jsx";
@@ -688,7 +688,6 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     () => (activeSection ? backlog.filter((it) => it.section_id === activeSection.id) : []),
     [backlog, activeSection],
   );
-  const notifySectionIds = useMemo(() => new Set(sections.filter((s) => s.notify).map((s) => s.id)), [sections]);
   const sectionCounts = useMemo(() => {
     const map = {};
     for (const it of backlog) {
@@ -706,20 +705,16 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     return <main className="page"><p role="alert">Error: {error || meState.error}</p></main>;
   }
 
-  const openNotifyCount =
-    sectionsLoaded && me && !me.sponsor
-      ? backlog.filter((it) => it.status !== "done" && it.assignee_id === me.id && notifySectionIds.has(it.section_id)).length
-      : 0;
-  const openTodos =
+  const openActionable =
     todosLoaded && sectionsLoaded && me
-      ? todos.filter((t) => t.assignee_id === me.id && isTodoActive(t, now)).length + openNotifyCount
+      ? openActionableCount(todos, me, backlog, sections, participants, now)
       : me?.open_todos || 0;
   const counts = {
+    actionable: openActionable,
     backlog: mainBacklogItems.filter((it) => it.status !== "done").length,
     routines: schedules.length,
     chat: unread,
     actions: me?.open_actions || 0,
-    todos: openTodos,
     artifacts: artifacts.length,
     ideas: ideas.filter((d) => d.status === "open").length,
     feedback: feedback.filter((f) => f.status === "open").length,
@@ -906,15 +901,20 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
             />
           ) : view === "routines" || view === "recurring" ? (
             <Recurring schedules={schedules} setSchedules={setSchedules} call={call} onError={setError} head={headExtras} error={errorBar} />
-          ) : view === "todos" ? (
-            <Todos
+          ) : view === "actionable" || view === "todos" ? (
+            <Actionable
+              workspaceId={id}
               todos={todos}
+              todosLoaded={todosLoaded}
               setTodos={setTodos}
               items={backlog}
               sections={sections}
+              sectionsLoaded={sectionsLoaded}
+              onItemUpdated={(it) => setBacklog((list) => withItem(list, it))}
               participants={stableParticipants}
               me={me}
               workspace={workspace}
+              userId={account.user?.id ?? null}
               now={now}
               call={call}
               onReloadMe={() => reload("me")}
@@ -1246,10 +1246,10 @@ export function SidebarResizer({ shellRef, width, onWidth }) {
 }
 
 const SCREENS = [
-  { id: "backlog", label: "Backlog", Icon: ListTodo, key: "1" },
-  { id: "routines", label: "Routines", Icon: Repeat, key: "2" },
-  { id: "chat", label: "Chat", Icon: MessageCircle, key: "3" },
-  { id: "todos", label: "TODOs", Icon: CheckSquare, key: "4" },
+  { id: "actionable", label: "Actionable", Icon: CircleCheck, key: "1" },
+  { id: "backlog", label: "Backlog", Icon: ListTodo, key: "2" },
+  { id: "routines", label: "Routines", Icon: Repeat, key: "3" },
+  { id: "chat", label: "Chat", Icon: MessageCircle, key: "4" },
   { id: "artifacts", label: "Artifacts", Icon: FileText, key: "5" },
   { id: "ideas", label: "Ideas", Icon: Lightbulb, key: "6" },
 ];
@@ -1257,8 +1257,9 @@ const SCREENS = [
 const FEEDBACK_SCREEN = { id: "feedback", label: "Feedback", Icon: Flag, key: "7" };
 
 // The count beside a screen's name: the open backlog as a number; for chat,
-// the messages that need you (strong), else new messages as a dot; for TODOs,
-// active non-snoozed TODOs assigned to you (strong).
+// the messages that need you (strong), else new messages as a dot; for
+// Actionable, active non-snoozed TODOs and notify-section items assigned to
+// you (strong).
 function ScreenCount({ screen, counts }) {
   if (screen === "chat") {
     const { actions, chat } = counts;
@@ -1266,10 +1267,10 @@ function ScreenCount({ screen, counts }) {
     if (chat) return <span className="nav-unread" aria-label={`${chat} new message${chat === 1 ? "" : "s"}`} />;
     return null;
   }
-  if (screen === "todos") {
-    return counts.todos ? (
-      <span className="nav-count nav-count-strong" aria-label={`${counts.todos} active TODO${counts.todos === 1 ? "" : "s"}`}>
-        {counts.todos}
+  if (screen === "actionable") {
+    return counts.actionable ? (
+      <span className="nav-count nav-count-strong" aria-label={`${counts.actionable} waiting on you`}>
+        {counts.actionable}
       </span>
     ) : null;
   }

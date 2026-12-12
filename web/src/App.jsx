@@ -21,8 +21,9 @@ function currentNormalizedPath() {
 }
 
 // Pages: "/" is Home (the landing page, or the workspace list when signed
-// in); "/w/:id" is a workspace's backlog, "/w/:id/routines" its routines
-// ("/w/:id/recurring" redirects there), "/w/:id/ideas" its Ideas board,
+// in); "/w/:id" is a workspace's backlog, "/w/:id/actionable" (alias "/todos")
+// its Actionable screen, "/w/:id/routines" its routines ("/w/:id/recurring"
+// redirects there), "/w/:id/ideas" its Ideas board,
 // "/w/:id/chat" its chat, "/w/:id/settings" its settings,
 // "/w/:id/join?invite=…" where an invite link lands; "/me" is your profile;
 // "/auth/device" approves a `unison login`; "/privacy-policy" and
@@ -36,6 +37,14 @@ export default function App() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+  useEffect(() => {
+    const legacyTodos = path.match(/^\/w\/([^/]+)\/todos\/?$/);
+    if (legacyTodos) {
+      const canonical = `/w/${legacyTodos[1]}/actionable${window.location.search}${window.location.hash}`;
+      window.history.replaceState(null, "", canonical);
+      setPath(`/w/${legacyTodos[1]}/actionable`);
+    }
+  }, [path]);
   const navigate = (to) => {
     window.history.pushState(null, "", to);
     setPath(currentNormalizedPath());
@@ -74,13 +83,13 @@ export default function App() {
       />
     );
   }
-  const match = path.match(/^\/w\/([^/]+)(?:\/(settings|join|routines|recurring|ideas|feedback|chat|todos|artifacts))?/);
+  const match = path.match(/^\/w\/([^/]+)(?:\/(actionable|settings|join|routines|recurring|ideas|feedback|chat|todos|artifacts))?/);
   if (match && match[2] === "join") return <JoinPage id={match[1]} account={account} navigate={navigate} />;
   // Keyed by id: switching workspaces remounts the page, so its data, live
   // stream and dialogs start fresh for the new one.
   if (match) {
     const rawView = match[2] || "backlog";
-    const view = rawView === "recurring" ? "routines" : rawView;
+    const view = rawView === "recurring" ? "routines" : rawView === "todos" ? "actionable" : rawView;
     return <Workspace key={match[1]} id={match[1]} view={view} navigate={navigate} account={account} />;
   }
   if (path === "/auth/device") return <DevicePage account={account} navigate={navigate} />;
