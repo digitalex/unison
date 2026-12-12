@@ -6271,7 +6271,6 @@ button.md-mention-chip.md-mention-me:hover {
 
 .artifact-viewer-body {
   padding: var(--space-l);
-  container-type: inline-size;
 }
 
 .artifact-doc {
@@ -6300,17 +6299,15 @@ button.md-mention-chip.md-mention-me:hover {
   margin-bottom: var(--space-s);
 }
 
-/* A wide top-level table breaks out of the prose measure, centred on the
-   viewer and capped at its content width (100cqi, not 100vw, so a vertical
-   scrollbar never causes page-level horizontal overflow); wider still, it
-   scrolls inside its wrapper. Narrow tables stay on the prose column, and
-   tables nested in quotes keep their parent's width. */
+/* A top-level table stays on the prose column like every other block (#438):
+   cells wrap to fit, and a table that still cannot fit (many columns, long
+   unbroken tokens) scrolls inside its focusable wrapper, never the page.
+   Tables nested in quotes keep their parent's width. */
 .artifact-doc > .md > .md-table-wrap {
-  width: max-content;
-  min-width: 100%;
-  max-width: 100cqi;
-  margin-inline-start: 50%;
-  translate: -50% 0;
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
   margin-bottom: var(--space-s);
 }
 
