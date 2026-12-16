@@ -46,6 +46,8 @@ import {
   resolveWorkspaceView,
 } from "./workspaceAuthState.js";
 import { rememberSeen, storedSeen } from "./chatRead.js";
+import UpdateBar from "./UpdateBar.jsx";
+import { versionWatch } from "./updatePrompt.js";
 
 const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
 const DORMANT_WINDOW_MS = 15 * 60 * 1000;
@@ -251,12 +253,10 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const tourChecked = useRef(false);
-  const [upgradeReady, setUpgradeReady] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const loadedOnce = useRef(false);
   const epochRef = useRef(0);
   const prevIdRef = useRef(id);
-  const webVersion = useRef(null);
   const joined = meState.status === "joined";
   const visibleScreens = useMemo(
     () => (workspace?.feedback_enabled ? [...SCREENS, FEEDBACK_SCREEN] : SCREENS),
@@ -639,19 +639,9 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     };
     src.addEventListener("ready", (e) => {
       try {
-        const { version } = JSON.parse(e.data || "{}");
-        if (!version) return;
-        if (!webVersion.current) {
-          webVersion.current = version;
-          return;
-        }
-        if (webVersion.current !== version) {
-          const busy =
-            Boolean(document.querySelector('[role="dialog"]')) ||
-            Array.from(document.querySelectorAll('textarea, input[type="text"]')).some((el) => el.value?.trim());
-          if (!busy) window.location.reload();
-          else setUpgradeReady(true);
-        }
+        // A newer build only raises the update prompt; reloading is the
+        // user's call, so dialogs and drafts survive a deploy (#451).
+        versionWatch.observe(JSON.parse(e.data || "{}").version);
       } catch {
         // Ignore malformed ready payload.
       }
@@ -746,16 +736,6 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
         Reload
       </Button>
     </p>
-  ) : upgradeReady ? (
-    <p role="status" className="error-bar">
-      A new version of Unison is available.{" "}
-      <Button variant="primary" size="small" onClick={() => window.location.reload()}>
-        Reload
-      </Button>
-      <Button variant="ghost" onClick={() => setUpgradeReady(false)}>
-        dismiss
-      </Button>
-    </p>
   ) : (
     error && (
       <p role="alert" className="error-bar">
@@ -775,6 +755,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
       className={joined ? "shell" : "shell shell-unjoined"}
       style={sidebarWidth ? { "--sidebar-w": `${sidebarWidth}px` } : undefined}
     >
+      <UpdateBar />
       <Sidebar
         workspace={workspace}
         screensList={visibleScreens}
