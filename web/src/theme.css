@@ -7116,3 +7116,28 @@ button.md-mention-chip.md-mention-me:hover {
 .my-defaults > .field-description {
   margin: 0;
 }
+
+/* Update prompt for a newer frontend build (#451): floats over the page so it
+   neither shifts the layout nor hides an error banner, and never reloads on
+   its own. */
+.update-bar {
+  position: fixed;
+  /* Top centre: the composer and its send button own the bottom edge. */
+  top: var(--space-s);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: max-content;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: calc(100vw - 2 * var(--space-m));
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-m);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l, 12px);
+  box-shadow: var(--shadow-m, 0 8px 24px rgba(0, 0, 0, 0.16));
+  font-size: var(--size-s);
+}
