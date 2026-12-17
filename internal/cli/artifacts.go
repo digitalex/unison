@@ -2,10 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -167,6 +170,7 @@ func (a *app) printArtifactDetail(art *artifactDetail, showContent bool) {
 	a.printf("Type      %s\n", art.MimeType)
 	a.printf("Size      %s\n", formatArtifactBytes(art.Size))
 	a.printf("SHA-256   %s\n", art.SHA256)
+	a.printf("ETag      %s\n", store.ArtifactETag(art.SHA256))
 	if art.ItemID != nil {
 		num := artifactItemNum(&art.Artifact)
 		if art.Item != nil && art.Item.Title != "" {
@@ -379,8 +383,33 @@ func (a *app) artifactSave(args []string) error {
 	if err := os.WriteFile(pos[1], data, 0o644); err != nil {
 		return err
 	}
-	a.printf("Saved %s (%d bytes).\n", pos[1], len(data))
+	// The ETag is the quoted SHA-256 of the bytes served, so it can be
+	// computed from what we saved: pass it to `artifact update --if-match`.
+	sum := sha256.Sum256(data)
+	etag := store.ArtifactETag(hex.EncodeToString(sum[:]))
+	if a.jsonOut {
+		return a.printJSON(mustJSON(map[string]any{"path": pos[1], "bytes": len(data), "etag": etag}))
+	}
+	a.printf("Saved %s (%d bytes, ETag %s).\n", pos[1], len(data), etag)
 	return nil
+}
+
+func mustJSON(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+// ifMatchHeader normalizes an --if-match value into an If-Match header:
+// "*" and quoted tags pass through; a bare SHA-256 is quoted.
+func ifMatchHeader(v string) http.Header {
+	v = strings.TrimSpace(v)
+	if v != "*" && !strings.HasPrefix(v, `"`) && !strings.HasPrefix(v, "W/") {
+		v = store.ArtifactETag(v)
+	}
+	return http.Header{"If-Match": {v}}
 }
 
 func parseArtifactItemFlag(v string) (int64, error) {
@@ -413,12 +442,22 @@ func (a *app) artifactUpdate(args []string) error {
 		itemIDVal, hasItem = parsed, true
 		return nil
 	})
+	var header http.Header
+	fs.Func("if-match", "only update if the artifact's ETag is still this (from `artifact show`/`save`); 412 otherwise", func(v string) error {
+		// An explicitly empty value (an unset $ETAG) must not silently turn
+		// into an unconditional overwrite.
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("--if-match needs an ETag (or *)")
+		}
+		header = ifMatchHeader(v)
+		return nil
+	})
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		return fmt.Errorf("%w: artifact update <name> [<path>] [--title T] [--item ID|none]", errUsage)
+		return fmt.Errorf("%w: %s", errUsage, artifactUpdateUsage)
 	}
 	name, err := extractArtifactName(pos[0])
 	if err != nil {
@@ -448,7 +487,7 @@ func (a *app) artifactUpdate(args []string) error {
 		if err != nil {
 			return err
 		}
-		raw, err := a.client().raw("PUT", path, "application/octet-stream", bytes.NewReader(data))
+		raw, err := a.client().rawWith("PUT", path, "application/octet-stream", bytes.NewReader(data), header)
 		if err != nil {
 			return err
 		}
@@ -464,7 +503,7 @@ func (a *app) artifactUpdate(args []string) error {
 	}
 
 	if !hasTitle && !hasItem {
-		return fmt.Errorf("%w: artifact update <name> [<path>] [--title T] [--item ID|none]", errUsage)
+		return fmt.Errorf("%w: %s", errUsage, artifactUpdateUsage)
 	}
 	patch := map[string]any{}
 	if hasTitle {
@@ -473,13 +512,26 @@ func (a *app) artifactUpdate(args []string) error {
 	if hasItem {
 		patch["item_id"] = itemIDVal
 	}
+	path, err := a.wsPath("/artifacts/" + url.PathEscape(name))
+	if err != nil {
+		return err
+	}
+	raw, err := a.client().rawWith("PATCH", path, "application/json", bytes.NewReader(mustJSON(patch)), header)
+	if err != nil {
+		return err
+	}
+	if a.jsonOut {
+		return a.printJSON(raw)
+	}
 	var art store.Artifact
-	if ok, err := a.call("PATCH", "/artifacts/"+url.PathEscape(name), patch, &art, true); !ok {
+	if err := json.Unmarshal(raw, &art); err != nil {
 		return err
 	}
 	a.printf("%s  (v%d)\n", art.URL, art.Version)
 	return nil
 }
+
+const artifactUpdateUsage = "artifact update <name> [<path>] [--title T] [--item ID|none] [--if-match ETAG]"
 
 func (a *app) artifactDelete(args []string) error {
 	pos, err := parseFlags(flag.NewFlagSet("artifact delete", flag.ContinueOnError), args)
