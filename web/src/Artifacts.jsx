@@ -15,7 +15,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { ApiError, fetchArtifactBytes, replaceArtifact, uploadArtifact } from "./api.js";
+import { ApiError, fetchArtifactBytes, replaceArtifact, replaceErrorMessage, uploadArtifact } from "./api.js";
 import { ago, itemNum, name as participantLabel, submitOnModEnter } from "./backlogFormat.js";
 import { MemoMarkdown } from "./Markdown.jsx";
 import { itemLink, spaLink } from "./nav.js";
@@ -221,10 +221,10 @@ function ArtifactListScreen({ artifacts, setArtifacts, items, participants, work
     }
     setReplacingName(target.name);
     try {
-      const updated = await replaceArtifact(workspace.id, token, target.name, file);
+      const updated = await replaceArtifact(workspace.id, token, target.name, file, { ifMatch: target.etag });
       setArtifacts((list) => withArtifact(list, updated));
     } catch (err) {
-      onError(err.message);
+      onError(replaceErrorMessage(err, target.name));
     } finally {
       setReplacingName("");
     }
@@ -515,11 +515,11 @@ function ArtifactViewer({
     }
     setReplacing(true);
     try {
-      const updated = await replaceArtifact(workspace.id, token, artifact.name, picked);
+      const updated = await replaceArtifact(workspace.id, token, artifact.name, picked, { ifMatch: artifact.etag });
       setFetchedMeta(updated);
       setArtifacts((list) => withArtifact(list, updated));
     } catch (err) {
-      onError(err.message);
+      onError(replaceErrorMessage(err, artifact.name));
     } finally {
       setReplacing(false);
     }

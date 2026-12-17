@@ -460,6 +460,8 @@ func storeError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, store.ErrForbidden):
 		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, store.ErrPreconditionFailed):
+		writeError(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, context.Canceled):
 		writeError(w, statusClientClosedRequest, "client closed request")
 	default:

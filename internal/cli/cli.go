@@ -215,11 +215,14 @@ Artifacts (design docs, HTML prototypes, reports and screenshots at /w/{ws}/arti
                                      upload a file (or - for stdin with --name, up to
                                      10 MiB); prints /w/{ws}/artifacts/{name}
   artifact save <file-or-url> <dest> download one (<name>, /w/{ws}/artifacts/<name>,
-                                     /api/… path or full URL); dest - writes to stdout
-  artifact update <name> [<path>] [--title T] [--item ID|none]
+                                     /api/… path or full URL); dest - writes to
+                                     stdout; prints its ETag
+  artifact update <name> [<path>] [--title T] [--item ID|none] [--if-match ETAG]
                                      replace content in-place (PUT; <path> - reads
                                      stdin) and/or update title/item metadata
-                                     (PATCH; --item none unlinks), keeping permalink
+                                     (PATCH; --item none unlinks), keeping permalink;
+                                     --if-match fails (412) if someone changed it
+                                     since you read that ETag (show/save print it)
   artifact delete <name>             delete an artifact (or rm)
 
 Actions (chat messages sent with --action that ask you to act):
