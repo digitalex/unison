@@ -132,4 +132,24 @@ func TestWorkspaceInstructionsAPIAndDoorway(t *testing.T) {
 	if code != 200 || !strings.Contains(doorway, "- Alpha") || !strings.Contains(doorway, "- Beta") || strings.Contains(doorway, "More details.") {
 		t.Fatalf("indexed doorway = %d:\n%s", code, doorway)
 	}
+
+	// Instructions up to MaxInstructionsBytes (256 KiB) are accepted; the
+	// doorway still shows only the heading outline, not the body.
+	big := "## Big\n" + strings.Repeat("b", store.MaxInstructionsBytes-len("## Big\n"))
+	payload, _ = json.Marshal(map[string]string{"instructions": big})
+	code, raw = doJSON(t, "PUT", ts.URL+"/api/workspaces/"+ws.ID+"/instructions", humanTok, string(payload))
+	if code != 200 {
+		t.Fatalf("PUT %d-byte instructions = %d: %.200s", len(big), code, raw)
+	}
+	code, raw = doJSON(t, "GET", ts.URL+"/w/"+ws.ID+"/agent.md", userTok, "")
+	if code != 200 || !strings.Contains(string(raw), "- Big") || strings.Contains(string(raw), strings.Repeat("b", store.InstructionsInlineLimit+1)) {
+		t.Fatalf("doorway with max-size instructions = %d (len %d)", code, len(raw))
+	}
+
+	// One byte over the limit is rejected with a validation error.
+	payload, _ = json.Marshal(map[string]string{"instructions": big + "x"})
+	code, raw = doJSON(t, "PUT", ts.URL+"/api/workspaces/"+ws.ID+"/instructions", humanTok, string(payload))
+	if code != 400 || !strings.Contains(string(raw), "exceed") {
+		t.Fatalf("PUT oversized instructions = %d: %s, want 400", code, raw)
+	}
 }
