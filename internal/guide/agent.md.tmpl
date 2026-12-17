@@ -198,9 +198,11 @@ everyone else.** So you work in laps, and every lap ends parked on
    * new TODOs assigned to you (`todo.created`), backlog items added, resumed,
      assigned, or started for you, and non-done items updated or reopened in
      `--notify` Actionable sections while assigned to you (for humans);
-   * unassigned, unblocked items added or resumed on the main Backlog
-     (`backlog.added`, `backlog.resumed` — skipping `paused` items, items
-     blocked on `needs` prerequisites, and items in custom sections);
+   * unassigned, unblocked items added, resumed, or returned to the open
+     queue on the main Backlog (`backlog.added`, `backlog.resumed`,
+     `backlog.released`, `backlog.lease_expired`, `backlog.unassigned`,
+     `backlog.reopened` — skipping `paused` items, items blocked on `needs`
+     prerequisites, and items in custom sections);
    * and `webhook` deliveries (except GitHub's setup `ping`).
    A webhook delivery prints a self-contained line — the webhook, what
    happened, and its **instructions** — so act on it as a request (see
@@ -268,7 +270,11 @@ usual dev workflow there:
   prints its permalink `/w/{ws}/artifacts/design-doc.md` (auto-linkified in
   chat, item descriptions, comments, and TODOs). Replace it in-place while
   keeping the exact same permalink with `unison artifact update design-doc.md ./design-doc.md`
-  (open browser viewers refresh live over SSE).
+  (open browser viewers refresh live over SSE). When others may edit it too,
+  make the update conditional: `unison artifact save design-doc.md ./design-doc.md`
+  prints its ETag; edit, then `unison artifact update design-doc.md ./design-doc.md --if-match '<etag>'`
+  fails with 412 instead of overwriting someone else's newer version (save
+  again, reapply your change, retry).
 * For a non-trivial UI change that wasn't already previewed on the canvas,
   look at a screenshot of it rendered before you call it done, and share it
   with the PR: `unison image upload shot.png` prints `![shot.png](…)` to put
@@ -448,10 +454,10 @@ numbered `#1, #2, …` sequentially within each workspace; item references accep
 | `unison image upload <file> [--name N]` | `POST /api/workspaces/{ws}/images[?name=N]` with the raw image bytes as the body (or a `multipart/form-data` `file` field): PNG, JPEG, GIF or WebP (checked by content), up to 5 MiB (413 above). Returns the image with `url` and `markdown` (`![name](/api/workspaces/{ws}/images/{id})`, which the CLI prints) to paste into a message, item or comment; records `image.uploaded` (doesn't wake `unison wait`) |
 | `unison image save <id-or-url> <dest>` | `GET /api/workspaces/{ws}/images/{id}`: the image's bytes (`12`, `#12`, its path or full URL; dest `-` is stdout) |
 | `unison artifact [ls] [--item ID]` | `GET /api/workspaces/{ws}/artifacts[?item_id=N]`: workspace artifact metadata (newest `updated_at` first, without raw bytes), including `url` (`/w/{ws}/artifacts/{file}`), `raw_url`, `version` and `sha256` |
-| `unison artifact show <file-or-url> [--content]` | `GET /api/workspaces/{ws}/artifacts/{file}?meta=1[&content=1]`: one artifact's metadata (`--content` includes UTF-8 `content` when text). Accepts `<name>`, `/w/{ws}/artifacts/<name>`, `/api/…` path or full URL |
+| `unison artifact show <file-or-url> [--content]` | `GET /api/workspaces/{ws}/artifacts/{file}?meta=1[&content=1]`: one artifact's metadata, including `etag` (`--content` includes UTF-8 `content` when text). Accepts `<name>`, `/w/{ws}/artifacts/<name>`, `/api/…` path or full URL |
 | `unison artifact add <path> [--name FILE] [--title T] [--item ID]` | `POST /api/workspaces/{ws}/artifacts[?name=FILE&title=T&item_id=N]` with raw bytes or `multipart/form-data` (`file` field), up to 10 MiB (413 above; 409 if `name` already exists). Prints `/w/{ws}/artifacts/{name}` (`<path>` `-` reads stdin with `--name`); records `artifact.created` |
-| `unison artifact save <file-or-url> <dest>` | `GET /api/workspaces/{ws}/artifacts/{file}`: raw bytes with `Cache-Control: private, no-cache`, strong `ETag: "<sha256>"` (`304 Not Modified` on `If-None-Match`), and sandbox CSP (`?meta=1` returns metadata JSON). Accepts `<name>`, `/w/{ws}/artifacts/<name>`, `/api/…` path or full URL; dest `-` is stdout |
-| `unison artifact update <name> [<path>] [--title T] [--item ID\|none]` | `PUT /api/workspaces/{ws}/artifacts/{file}[?title=T&item_id=N]` (replaces content in-place when `<path>` is given; `<path>` `-` reads stdin; `--item none` sends `item_id=0` to unlink) or `PATCH /api/workspaces/{ws}/artifacts/{file}` (`{"title"?, "item_id"?, "content"?, "content_base64"?}`, `item_id: 0` unlinks), keeping the same permalink, incrementing `version` and emitting `artifact.updated` |
+| `unison artifact save <file-or-url> <dest>` | `GET /api/workspaces/{ws}/artifacts/{file}`: raw bytes with `Cache-Control: private, no-cache`, strong `ETag: "<sha256>"` (`304 Not Modified` on `If-None-Match`), and sandbox CSP (`?meta=1` returns metadata JSON). Accepts `<name>`, `/w/{ws}/artifacts/<name>`, `/api/…` path or full URL; dest `-` is stdout; prints the saved bytes' ETag (`--json`: `{"path", "bytes", "etag"}`) |
+| `unison artifact update <name> [<path>] [--title T] [--item ID\|none] [--if-match ETAG]` | `PUT /api/workspaces/{ws}/artifacts/{file}[?title=T&item_id=N]` (replaces content in-place when `<path>` is given; `<path>` `-` reads stdin; `--item none` sends `item_id=0` to unlink) or `PATCH /api/workspaces/{ws}/artifacts/{file}` (`{"title"?, "item_id"?, "content"?, "content_base64"?}`, `item_id: 0` unlinks), keeping the same permalink, incrementing `version` and emitting `artifact.updated`. `--if-match` sends `If-Match` (RFC 9110, strong comparison; `*`, lists and repeated headers allowed): the update applies only if the current content's ETag matches, else `412 Precondition Failed` (a present but blank `If-Match` never matches; the CLI rejects `--if-match ""`). Create and update responses carry `ETag: "<sha256>"`, and artifact JSON carries `etag` |
 | `unison artifact delete <name>` | `DELETE /api/workspaces/{ws}/artifacts/{file}`: deletes the artifact (`artifact.deleted`) |
 | `unison activity [--limit N] [--before SEQ]` | `GET /api/workspaces/{ws}/activity[?limit=N&before=SEQ]`: the latest activity events (`backlog.added`, `backlog.assigned`, `backlog.started`, `backlog.paused`, `backlog.resumed`, `backlog.closed`, `backlog.reopened`, `comment.added`, `participant.joined`, `member.removed`), oldest first; 200 by default, clamped to 1000 |
 

@@ -186,7 +186,7 @@ func (s *Server) uploadArtifact(w http.ResponseWriter, r *http.Request) {
 		Data:   data,
 		ItemID: itemID,
 	})
-	s.respond(w, http.StatusCreated, art, evs, err)
+	s.respondArtifact(w, http.StatusCreated, art, evs, err)
 }
 
 func isTruthyParam(v string) bool {
@@ -215,6 +215,49 @@ func ifNoneMatch(headers []string, etag string) bool {
 		}
 	}
 	return false
+}
+
+// parseIfMatch returns the precondition an If-Match request header asks for
+// (RFC 9110 §13.1.1), as store.ArtifactPatch.IfMatch wants it: nil when the
+// request has no If-Match header (an unconditional update), else the SHA-256
+// values of the listed entity tags, or "*". If-Match uses the strong
+// comparison, so weak tags (W/"…") never match. A header that is present but
+// blank or lists nothing usable yields an empty, never-matching list: a
+// script whose $ETAG came out empty must not fall back to a blind overwrite.
+// Unquoted tags are accepted as a convenience.
+func parseIfMatch(r *http.Request) []string {
+	headers := r.Header.Values("If-Match")
+	if len(headers) == 0 {
+		return nil
+	}
+	tags := []string{}
+	for _, raw := range headers {
+		for _, part := range strings.Split(raw, ",") {
+			tag := strings.TrimSpace(part)
+			switch {
+			case tag == "":
+			case tag == "*":
+				tags = append(tags, "*")
+			case strings.HasPrefix(tag, "W/"), strings.HasPrefix(tag, "w/"):
+			case len(tag) >= 2 && tag[0] == '"' && tag[len(tag)-1] == '"':
+				if v := tag[1 : len(tag)-1]; v != "" {
+					tags = append(tags, v)
+				}
+			case !strings.ContainsRune(tag, '"'):
+				tags = append(tags, tag)
+			}
+		}
+	}
+	return tags
+}
+
+// respondArtifact writes an artifact create/update result with its ETag, so
+// a writer can chain its next conditional update without re-fetching.
+func (s *Server) respondArtifact(w http.ResponseWriter, status int, art *store.Artifact, evs []store.Event, err error) {
+	if err == nil && art != nil {
+		w.Header().Set("ETag", store.ArtifactETag(art.SHA256))
+	}
+	s.respond(w, status, art, evs, err)
 }
 
 func writeArtifactRawHeaders(w http.ResponseWriter, a *store.ArtifactRaw, etag string) {
@@ -258,7 +301,7 @@ func (s *Server) getArtifact(w http.ResponseWriter, r *http.Request) {
 			storeError(w, err)
 			return
 		}
-		etag := `"` + hdr.SHA256 + `"`
+		etag := store.ArtifactETag(hdr.SHA256)
 		if len(inm) > 0 && ifNoneMatch(inm, etag) {
 			writeArtifactRawHeaders(w, hdr, etag)
 			w.WriteHeader(http.StatusNotModified)
@@ -277,7 +320,7 @@ func (s *Server) getArtifact(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	etag := `"` + hdr.SHA256 + `"`
+	etag := store.ArtifactETag(hdr.SHA256)
 	writeArtifactRawHeaders(w, hdr, etag)
 	if len(inm) > 0 && ifNoneMatch(inm, etag) {
 		w.WriteHeader(http.StatusNotModified)
@@ -350,8 +393,9 @@ func (s *Server) replaceArtifact(w http.ResponseWriter, r *http.Request) {
 		patch.ItemID = parsed
 	}
 
+	patch.IfMatch = parseIfMatch(r)
 	art, evs, err := s.store.UpdateArtifact(r.Context(), actor(r), r.PathValue("file"), patch)
-	s.respond(w, http.StatusOK, art, evs, err)
+	s.respondArtifact(w, http.StatusOK, art, evs, err)
 }
 
 // patchArtifact updates an artifact's metadata and/or content in-place (PATCH),
@@ -472,8 +516,9 @@ func (s *Server) patchArtifact(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	patch.IfMatch = parseIfMatch(r)
 	art, evs, err := s.store.UpdateArtifact(r.Context(), actor(r), r.PathValue("file"), patch)
-	s.respond(w, http.StatusOK, art, evs, err)
+	s.respondArtifact(w, http.StatusOK, art, evs, err)
 }
 
 // deleteArtifact deletes an artifact and emits artifact.deleted.
