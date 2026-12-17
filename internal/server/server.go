@@ -533,6 +533,7 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		CanvasURL        string            `json:"canvas_url"`
 		Instructions     string            `json:"instructions"`
 		InstructionsPath string            `json:"instructions_path"`
+		ReviewPolicy     string            `json:"review_policy"`
 	}
 	creator, ok := s.mayCreateWorkspace(w, r)
 	if !ok || !decode(w, r, &req) {
@@ -545,6 +546,7 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		Repos:            req.Repos,
 		Instructions:     req.Instructions,
 		InstructionsPath: req.InstructionsPath,
+		ReviewPolicy:     req.ReviewPolicy,
 	}
 	var creatorID int64
 	if creator != nil {

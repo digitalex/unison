@@ -82,6 +82,7 @@ Workspaces & identity:
   workspace create <name> [--repo URL]... [--canvas URL | --create-canvas]
                           [--instructions TEXT | --instructions-file PATH]
                           [--instructions-path REPO_FILE] [--no-defaults]
+                          [--review-policy review|ship]
                                      (needs login; you become its first member;
                                      --create-canvas makes a new isocan canvas
                                      with the isocan CLI and attaches it;
@@ -97,12 +98,17 @@ Workspaces & identity:
                                      sync instructions from a repo-relative file
   workspace set [--name N] [--repo URL] [--canvas URL] [--product URL]
                 [--github-token T] [--feedback|--no-feedback]
+                [--review-policy review|ship]
                                      (--repo: the first repo; --product: where the
                                      product you build is deployed, "" removes
                                      it; --github-token: a PAT with PR read
                                      access to the repos, for "reviews"; ""
                                      removes it; never shown again; --feedback
-                                     enables built-in Send feedback & triage)
+                                     enables built-in Send feedback & triage;
+                                     --review-policy: review makes agents wait
+                                     for a human's approval on every PR, ship
+                                     lets them auto-merge unless risky; people
+                                     only)
   workspace delete [id] --confirm <name>
                                      delete workspace and all data (owner only;
                                      needs login; never from an agent session)
@@ -934,6 +940,12 @@ func (a *app) printWorkspace(ws *store.Workspace) {
 	if ws.FeedbackEnabled {
 		a.printf("Feedback   enabled\n")
 	}
+	switch ws.ReviewPolicy {
+	case store.ReviewPolicyReview:
+		a.printf("Landing    review (a human approves every PR before it merges)\n")
+	case store.ReviewPolicyShip:
+		a.printf("Landing    ship (agents auto-merge PRs unless risky)\n")
+	}
 	if ws.HasInstructions {
 		if ws.InstructionsPath != "" {
 			a.printf("Instructions set (%s; run `unison workspace instructions`)\n", ws.InstructionsPath)
@@ -1262,12 +1274,16 @@ func (a *app) workspaceCreate(args []string) error {
 	instrFile := fs.String("instructions-file", "", "read workspace agent instructions from file (- for stdin)")
 	instrPath := fs.String("instructions-path", "", "repo-relative instructions file path (e.g. .unison/instructions.md)")
 	noDefaults := fs.Bool("no-defaults", false, "skip local defaults from ~/.unison/defaults")
+	reviewPolicy := fs.String("review-policy", "", "how agents land PRs: review (a human approves each) or ship (auto-merge unless risky; the default)")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) == 0 {
-		return fmt.Errorf("%w: workspace create <name> [--repo URL]... [--canvas URL | --create-canvas]", errUsage)
+		return fmt.Errorf("%w: workspace create <name> [--repo URL]... [--canvas URL | --create-canvas] [--review-policy review|ship]", errUsage)
+	}
+	if _, err := store.NormalizeReviewPolicy(*reviewPolicy); err != nil {
+		return fmt.Errorf("%w: --review-policy must be review or ship", errUsage)
 	}
 	if *createCanvas && *canvas != "" {
 		return fmt.Errorf("%w: --canvas and --create-canvas are alternatives: pass one", errUsage)
@@ -1330,6 +1346,11 @@ func (a *app) workspaceCreate(args []string) error {
 		canvasURL = strings.TrimSpace(defaults.Settings.CanvasURL)
 		usedDefaultSettings = true
 	}
+	policy := strings.TrimSpace(*reviewPolicy)
+	if policy == "" && defaults != nil && defaults.HasSettings && strings.TrimSpace(defaults.Settings.ReviewPolicy) != "" {
+		policy = strings.TrimSpace(defaults.Settings.ReviewPolicy)
+		usedDefaultSettings = true
+	}
 	if usedDefaultSettings {
 		appliedDefaults = append(appliedDefaults, "settings.json")
 	}
@@ -1347,6 +1368,9 @@ func (a *app) workspaceCreate(args []string) error {
 	}
 	if instructionsPath != "" {
 		body["instructions_path"] = instructionsPath
+	}
+	if policy != "" {
+		body["review_policy"] = policy
 	}
 	// Servers may limit creation to signed-in accounts (UNISON_CREATORS).
 	c := newClient(a.server, firstNonEmpty(a.userToken(), a.token))
@@ -1397,6 +1421,13 @@ func (a *app) workspaceSet(args []string) error {
 	fs.Func("github-token", "GitHub token for Pending review (\"\" removes it)", func(v string) error { patch.GitHubToken = &v; return nil })
 	fs.BoolVar(&enableFeedback, "feedback", false, "enable Send feedback & triage")
 	fs.BoolVar(&disableFeedback, "no-feedback", false, "disable Send feedback & triage")
+	fs.Func("review-policy", "how agents land PRs: review (a human approves each) or ship (auto-merge unless risky); people only", func(v string) error {
+		if _, err := store.NormalizeReviewPolicy(v); err != nil || strings.TrimSpace(v) == "" {
+			return fmt.Errorf("must be review or ship")
+		}
+		patch.ReviewPolicy = &v
+		return nil
+	})
 	if _, err := parseFlags(fs, args); err != nil {
 		return err
 	}

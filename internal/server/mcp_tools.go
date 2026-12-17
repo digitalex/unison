@@ -138,7 +138,7 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "workspace_set",
-		Description: "Update workspace metadata (name, repo_url, canvas_url, product_url, feedback_enabled).",
+		Description: "Update workspace metadata (name, repo_url, canvas_url, product_url, feedback_enabled, review_policy).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
 		Workspace       string  `json:"workspace,omitempty" jsonschema:"Workspace ID (optional if bound)"`
 		Name            *string `json:"name,omitempty" jsonschema:"Workspace name"`
@@ -146,6 +146,7 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 		CanvasURL       *string `json:"canvas_url,omitempty" jsonschema:"Isocan canvas URL"`
 		ProductURL      *string `json:"product_url,omitempty" jsonschema:"Deployed product URL"`
 		FeedbackEnabled *bool   `json:"feedback_enabled,omitempty" jsonschema:"Enable built-in feedback triage"`
+		ReviewPolicy    *string `json:"review_policy,omitempty" jsonschema:"How agents land PRs: review or ship (people only)"`
 	}) (*mcp.CallToolResult, any, error) {
 		ws, err := s.mcpWorkspace(ctx, in.Workspace)
 		if err != nil {
@@ -166,6 +167,9 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 		}
 		if in.FeedbackEnabled != nil {
 			body["feedback_enabled"] = *in.FeedbackEnabled
+		}
+		if in.ReviewPolicy != nil {
+			body["review_policy"] = *in.ReviewPolicy
 		}
 		return s.mcpCallJSON(ctx, http.MethodPatch, "/api/workspaces/"+url.PathEscape(ws), body)
 	})
