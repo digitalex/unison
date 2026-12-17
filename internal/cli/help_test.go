@@ -40,7 +40,7 @@ func TestHelpCommandAndSubcommandFlags(t *testing.T) {
 			"Backlog (",
 			"Feedback (",
 			"feedback delete|rm <id>",
-			"artifact update <name> [<path>] [--title T] [--item ID|none]",
+			"artifact update <name> [<path>] [--title T] [--item ID|none] [--if-match ETAG]",
 			"@Name, @all, @everyone",
 		} {
 			if !strings.Contains(out, want) {
@@ -122,7 +122,7 @@ func TestHelpCommandAndSubcommandFlags(t *testing.T) {
 		},
 		{
 			args:      []string{"artifact", "update", "--help"},
-			wantInOut: []string{"artifact update <name> [<path>] [--title T] [--item ID|none]", "<path> - reads", "--item none unlinks", "Flags:", "-item", "-title"},
+			wantInOut: []string{"artifact update <name> [<path>] [--title T] [--item ID|none] [--if-match ETAG]", "<path> - reads", "--item none unlinks", "--if-match fails (412)", "Flags:", "-if-match", "-item", "-title"},
 		},
 		{
 			args:      []string{"backlog", "claim", "--help"},
@@ -365,7 +365,7 @@ func TestDoubleDashPreservesLiteralHelpAndGuideDocs(t *testing.T) {
 		"backlog.resumed",
 		"`?assignee=` accepts a participant `Name`, numeric `ID`, or `me`",
 		"`unison feedback delete\\|rm <id>`",
-		"`unison artifact update <name> [<path>] [--title T] [--item ID\\|none]`",
+		"`unison artifact update <name> [<path>] [--title T] [--item ID\\|none] [--if-match ETAG]`",
 		"`<path>` `-` reads stdin",
 		"`--item none`",
 	} {

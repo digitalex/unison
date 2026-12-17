@@ -228,16 +228,21 @@ func (c *client) do(method, path string, body, out any) error {
 // (#317): a server restarting under a request is common, and asking again
 // is harmless. Writes are never retried: the first try may have landed.
 func (c *client) raw(method, path, contentType string, body io.Reader) ([]byte, error) {
-	raw, err := c.send(method, path, contentType, body)
+	return c.rawWith(method, path, contentType, body, nil)
+}
+
+// rawWith is raw with extra request headers (e.g. If-Match).
+func (c *client) rawWith(method, path, contentType string, body io.Reader, header http.Header) ([]byte, error) {
+	raw, err := c.send(method, path, contentType, body, header)
 	var te *transportError
 	if (method == http.MethodGet || method == http.MethodHead) && errors.As(err, &te) {
 		time.Sleep(readRetryDelay)
-		raw, err = c.send(method, path, contentType, body)
+		raw, err = c.send(method, path, contentType, body, header)
 	}
 	return raw, err
 }
 
-func (c *client) send(method, path, contentType string, body io.Reader) ([]byte, error) {
+func (c *client) send(method, path, contentType string, body io.Reader, header http.Header) ([]byte, error) {
 	target := strings.TrimRight(c.server, "/") + path
 	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
 		target = path
@@ -245,6 +250,9 @@ func (c *client) send(method, path, contentType string, body io.Reader) ([]byte,
 	req, err := http.NewRequest(method, target, body)
 	if err != nil {
 		return nil, err
+	}
+	for k, vs := range header {
+		req.Header[http.CanonicalHeaderKey(k)] = vs
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)

@@ -38,6 +38,9 @@ var (
 	// ErrForbidden is returned when the actor may not perform an operation
 	// (e.g. deleting someone else's comment).
 	ErrForbidden = errors.New("forbidden")
+	// ErrPreconditionFailed is returned when a conditional write's
+	// precondition (an artifact update's If-Match) does not hold.
+	ErrPreconditionFailed = errors.New("precondition failed")
 	// ErrRevoked is returned by Authenticate for a valid token that no longer
 	// works: an agent credential idle past its expiry, or whose sponsor left.
 	ErrRevoked = errors.New("credential no longer valid")
