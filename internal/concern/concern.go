@@ -17,8 +17,8 @@ import (
 type Filter struct {
 	Me *store.Participant
 	// MentionsOnly narrows it to what `wait --mentions` wakes for: @mentions,
-	// replies to Me's threads, open requests to act, Me's items, new open
-	// items and webhook deliveries.
+	// replies to Me's threads, open requests to act, Me's items, new or
+	// requeued open items and webhook deliveries.
 	MentionsOnly bool
 	// ReadUpTo is Me's chat read marker: messages up to it are already read.
 	ReadUpTo int64
@@ -66,11 +66,11 @@ func (f *Filter) Concerns(e store.Event) bool {
 			return it.SectionID == nil && !it.IsBlocked()
 		case "backlog.assigned", "backlog.started":
 			return it.AssigneeID != nil && *it.AssigneeID == f.Me.ID
-		case "backlog.updated", "backlog.reopened":
-			// Moving or reopening an item into a notify section while assigned
-			// to a human wakes that human (#919).
-			return it.SectionNotify && it.Status != store.StatusDone &&
-				it.AssigneeID != nil && *it.AssigneeID == f.Me.ID && f.Me.Sponsor == nil
+		case "backlog.updated":
+			return f.notifySection(it)
+		case "backlog.released", "backlog.lease_expired", "backlog.unassigned", "backlog.reopened":
+			// An item back in the open queue is claimable again (#457).
+			return (e.Type == "backlog.reopened" && f.notifySection(it)) || f.requeued(it)
 		case "backlog.answered":
 			return it.CreatedBy == f.Me.ID || (it.AssigneeID != nil && *it.AssigneeID == f.Me.ID)
 		}
@@ -106,6 +106,27 @@ func (f *Filter) Concerns(e store.Event) bool {
 		return !f.MentionsOnly
 	}
 	return false
+}
+
+// notifySection reports whether it, moved or reopened into a --notify
+// section while assigned to Me, a human, should wake Me (#919).
+func (f *Filter) notifySection(it store.Item) bool {
+	return it.SectionNotify && it.Status != store.StatusDone &&
+		it.AssigneeID != nil && *it.AssigneeID == f.Me.ID && f.Me.Sponsor == nil
+}
+
+// requeued reports whether it, just returned to the open queue (released,
+// lease expired, unassigned or reopened), is work for Me: an open, unblocked
+// item assigned to Me, or an unassigned one on the main Backlog that anyone
+// may claim. Items in custom sections stay parked, as for backlog.added.
+func (f *Filter) requeued(it store.Item) bool {
+	if it.Status != store.StatusOpen || it.IsBlocked() {
+		return false
+	}
+	if it.AssigneeID != nil {
+		return *it.AssigneeID == f.Me.ID
+	}
+	return it.SectionID == nil
 }
 
 // MessageConcerns reports whether chat message m is unread and concerns Me.

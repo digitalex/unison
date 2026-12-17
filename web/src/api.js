@@ -118,9 +118,12 @@ export async function uploadArtifact(ws, token, file, { name, title, item_id } =
 }
 
 // replaceArtifact replaces an existing artifact's bytes in-place via PUT …/artifacts/{file} (#918).
-export async function replaceArtifact(ws, token, artifactName, file, { title, item_id } = {}) {
+// ifMatch (the ETag of the version being replaced) makes it conditional: the
+// server answers 412 if someone changed the artifact since (#456).
+export async function replaceArtifact(ws, token, artifactName, file, { title, item_id, ifMatch } = {}) {
   const headers = { "Content-Type": "application/octet-stream", "X-Unison-CSRF": "1" };
   if (token) headers["Authorization"] = `Bearer ${token}`;
+  if (ifMatch) headers["If-Match"] = ifMatch;
   const params = new URLSearchParams();
   if (title !== undefined) params.set("title", title);
   if (item_id !== undefined) params.set("item_id", String(Number(item_id) || 0));
@@ -138,6 +141,15 @@ export async function replaceArtifact(ws, token, artifactName, file, { title, it
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new ApiError(resp.status, data.error || resp.statusText, data.code);
   return data;
+}
+
+// replaceErrorMessage explains a failed Replace: a 412 means someone changed
+// the artifact after this page loaded it (#456).
+export function replaceErrorMessage(err, name) {
+  if (err?.status === 412) {
+    return `Someone changed "${name}" since you opened it, so it was not replaced. Reload to see their version, then replace it again.`;
+  }
+  return err?.message || String(err);
 }
 
 // fetchArtifactBytes fetches raw artifact bytes with cache: "no-cache" so ETag

@@ -209,11 +209,14 @@ Artifacts (design docs, HTML prototypes, reports and screenshots at /w/{ws}/arti
                                      upload a file (or - for stdin with --name, up to
                                      10 MiB); prints /w/{ws}/artifacts/{name}
   artifact save <file-or-url> <dest> download one (<name>, /w/{ws}/artifacts/<name>,
-                                     /api/… path or full URL); dest - writes to stdout
-  artifact update <name> [<path>] [--title T] [--item ID|none]
+                                     /api/… path or full URL); dest - writes to
+                                     stdout; prints its ETag
+  artifact update <name> [<path>] [--title T] [--item ID|none] [--if-match ETAG]
                                      replace content in-place (PUT; <path> - reads
                                      stdin) and/or update title/item metadata
-                                     (PATCH; --item none unlinks), keeping permalink
+                                     (PATCH; --item none unlinks), keeping permalink;
+                                     --if-match fails (412) if someone changed it
+                                     since you read that ETag (show/save print it)
   artifact delete <name>             delete an artifact (or rm)
 
 Actions (chat messages sent with --action that ask you to act):
@@ -349,8 +352,10 @@ Real time:
                                      or ideas you added, answers on items you
                                      created or own, TODOs and items assigned
                                      to you (including --notify section items
-                                     for humans), new/resumed unblocked main
-                                     Backlog items, and webhook deliveries.
+                                     for humans), new, resumed or requeued
+                                     (released, lease expired, unassigned,
+                                     reopened) unblocked main Backlog items,
+                                     and webhook deliveries.
                                      Rides out server restarts; exit 2 when
                                      --timeout passes
   peek [--mentions]                  would wait wake right now? Prints true
@@ -3256,7 +3261,7 @@ func (a *app) wait(args []string) (err error) {
 		err = waitSessionErr(err)
 	}()
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
-	mentions := fs.Bool("mentions", false, "wake only for @mentions (@Name, @all, @everyone), replies to your threads, open --action requests, comments/messages on your items or ideas you added, answers on items you created or own, TODOs/items assigned to you (and human --notify section items), new/resumed unblocked main-Backlog items, and non-ping webhook deliveries")
+	mentions := fs.Bool("mentions", false, "wake only for @mentions (@Name, @all, @everyone), replies to your threads, open --action requests, comments/messages on your items or ideas you added, answers on items you created or own, TODOs/items assigned to you (and human --notify section items), new, resumed or requeued unblocked main-Backlog items, and non-ping webhook deliveries")
 	timeout := fs.Int("timeout", 600, "give up after this many seconds (exit code 2)")
 	if _, err := parseFlags(fs, args); err != nil {
 		return err
