@@ -198,9 +198,11 @@ everyone else.** So you work in laps, and every lap ends parked on
    * new TODOs assigned to you (`todo.created`), backlog items added, resumed,
      assigned, or started for you, and non-done items updated or reopened in
      `--notify` Actionable sections while assigned to you (for humans);
-   * unassigned, unblocked items added or resumed on the main Backlog
-     (`backlog.added`, `backlog.resumed` — skipping `paused` items, items
-     blocked on `needs` prerequisites, and items in custom sections);
+   * unassigned, unblocked items added, resumed, or returned to the open
+     queue on the main Backlog (`backlog.added`, `backlog.resumed`,
+     `backlog.released`, `backlog.lease_expired`, `backlog.unassigned`,
+     `backlog.reopened` — skipping `paused` items, items blocked on `needs`
+     prerequisites, and items in custom sections);
    * and `webhook` deliveries (except GitHub's setup `ping`).
    A webhook delivery prints a self-contained line — the webhook, what
    happened, and its **instructions** — so act on it as a request (see
