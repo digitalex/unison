@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Bot, ChevronDown, CircleCheck, Compass, FileText, Flag, FolderGit2, Globe, Keyboard, KeyRound, LayoutGrid, Lightbulb, Link2, ListTodo, MessageCircle, MessageSquarePlus, Pencil, Plus, RefreshCw, Repeat, Settings, UserPlus } from "lucide-react";
 import { ApiError, PageUnloadingError, getToken, setToken, workspaceApi } from "./api.js";
 import { AccountMenu } from "./Account.jsx";
 import { markSeen } from "./activity.js";
+import { markOpened, syncOpened, unopenedCount, useOpened } from "./artifactsOpened.js";
 import Artifacts, { withArtifact } from "./Artifacts.jsx";
 import Backlog from "./Backlog.jsx";
 import Chat from "./Chat.jsx";
@@ -93,7 +94,7 @@ const RENUMBERS = ["backlog.added", "backlog.moved", "backlog.closed", "backlog.
 const QUEUE_RELOADS = [...RENUMBERS, "backlog.updated", "backlog.paused", "backlog.resumed", "backlog.needs_updated"];
 
 // Which collections each event invalidates.
-function collectionFor({ type, data }) {
+export function collectionFor({ type, data }) {
   // Message events carry the message: it is applied to the list as is
   // (applyMessageEvent), so only what it changes elsewhere is reloaded. One
   // about an item changes the item's message count; one that asks people to
@@ -229,6 +230,17 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const [todos, setTodos] = useState([]);
   const [todosLoaded, setTodosLoaded] = useState(false);
   const [artifacts, setArtifacts] = useState([]);
+  const [artifactsLoaded, setArtifactsLoaded] = useState(false);
+  // Which artifacts you have opened, in this browser (#462): the sidebar
+  // counts the new and updated ones. The baseline is taken, and records of
+  // deleted artifacts dropped, once the list has loaded.
+  const opened = useOpened(id, me?.id);
+  useEffect(() => {
+    if (artifactsLoaded && me?.id) syncOpened(id, me.id, artifacts);
+  }, [id, me?.id, artifactsLoaded, artifacts]);
+  const onArtifactOpened = useCallback((art) => {
+    if (me?.id) markOpened(id, me.id, art);
+  }, [id, me?.id]);
   const [webhooks, setWebhooks] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [ideas, setIdeas] = useState([]);
@@ -388,7 +400,9 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
       }),
     artifacts: (isCurrent) =>
       call("GET", "/artifacts").then((list) => {
-        if (isCurrent()) setArtifacts(list);
+        if (!isCurrent()) return;
+        setArtifacts(list);
+        setArtifactsLoaded(true);
       }),
     // Open and promoted ideas: the board shows both.
     ideas: (isCurrent) =>
@@ -501,6 +515,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     setParticipantsLoaded(false);
     setSectionsLoaded(false);
     setTodosLoaded(false);
+    setArtifactsLoaded(false);
     setHasMoreMessages(false);
     setHasMoreActivity(false);
     loadAll();
@@ -705,7 +720,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     routines: schedules.length,
     chat: unread,
     actions: me?.open_actions || 0,
-    artifacts: artifacts.length,
+    artifacts: me?.id ? unopenedCount(artifacts, opened) : 0,
     ideas: ideas.filter((d) => d.status === "open").length,
     feedback: feedback.filter((f) => f.status === "open").length,
   };
@@ -907,6 +922,8 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
             <Artifacts
               artifacts={artifacts}
               setArtifacts={setArtifacts}
+              opened={opened}
+              onOpened={onArtifactOpened}
               artifactFile={artifactFile}
               items={backlog}
               participants={stableParticipants}
@@ -1241,7 +1258,7 @@ const FEEDBACK_SCREEN = { id: "feedback", label: "Feedback", Icon: Flag, key: "7
 // the messages that need you (strong), else new messages as a dot; for
 // Actionable, active non-snoozed TODOs and notify-section items assigned to
 // you (strong).
-function ScreenCount({ screen, counts }) {
+export function ScreenCount({ screen, counts }) {
   if (screen === "chat") {
     const { actions, chat } = counts;
     if (actions) return <span className="nav-count nav-count-strong" aria-label={`${actions} need${actions === 1 ? "s" : ""} you`}>{actions}</span>;
@@ -1252,6 +1269,14 @@ function ScreenCount({ screen, counts }) {
     return counts.actionable ? (
       <span className="nav-count nav-count-strong" aria-label={`${counts.actionable} waiting on you`}>
         {counts.actionable}
+      </span>
+    ) : null;
+  }
+  if (screen === "artifacts") {
+    const n = counts.artifacts;
+    return n ? (
+      <span className="nav-count nav-count-strong" aria-label={`${n} new or updated artifact${n === 1 ? "" : "s"}`}>
+        {n}
       </span>
     ) : null;
   }

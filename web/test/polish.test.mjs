@@ -356,6 +356,20 @@ test("Markdown renders inline $...$, display $$...$$, currency guards, and malfo
   }
 });
 
+test("the sidebar counts unopened artifacts, kept live by artifact events on any screen (#462)", () => {
+  const { ScreenCount, collectionFor } = WorkspaceModule;
+  const three = renderToStaticMarkup(React.createElement(ScreenCount, { screen: "artifacts", counts: { artifacts: 3 } }));
+  assert.match(three, /class="nav-count nav-count-strong"/);
+  assert.match(three, /aria-label="3 new or updated artifacts"/);
+  assert.match(three, />3<\/span>/);
+  const one = renderToStaticMarkup(React.createElement(ScreenCount, { screen: "artifacts", counts: { artifacts: 1 } }));
+  assert.match(one, /aria-label="1 new or updated artifact"/);
+  assert.equal(renderToStaticMarkup(React.createElement(ScreenCount, { screen: "artifacts", counts: { artifacts: 0 } })), "");
+  for (const type of ["artifact.added", "artifact.updated", "artifact.deleted"]) {
+    assert.deepEqual(collectionFor({ type, data: {} }), ["artifacts"], type);
+  }
+});
+
 test("Markdown fenced code blocks get a copy button; empty blocks and inline code do not (#463)", () => {
   const html = renderWithTheme(
     React.createElement(Markdown, { text: "Run `make web` then:\n```\ngo test ./...\n```" }),
