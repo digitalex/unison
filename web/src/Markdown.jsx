@@ -5,6 +5,7 @@ import LatexMath from "./math.jsx";
 import { matchMention, participantTooltip, refersToPR, useMentions } from "./mentions.jsx";
 import { itemLink, spaLink } from "./nav.js";
 import { parseTable, startsTable } from "./mdTable.js";
+import CodeCopyButton from "./ui/CodeCopyButton.jsx";
 
 export { refersToPR };
 
@@ -13,7 +14,7 @@ export { refersToPR };
 // literal text, and link hrefs are restricted to http(s) and mailto.
 //
 // Blocks: paragraphs (single newlines are line breaks, as in chat), fenced
-// code, > quotes, - * + and 1. lists (one nested level), # to ### headings
+// code (with a copy button, #463), > quotes, - * + and 1. lists (one nested level), # to ### headings
 // (rendered small), --- rules and GFM pipe tables (#403). Inline: **bold** __bold__ *italic*
 // _italic_ ~~strike~~ `code` [text](url), ![alt](workspace image path)
 // (uploaded images only, #292), bare URLs, @mentions, #N backlog
@@ -259,10 +260,20 @@ function renderBlocks(blocks, mentions) {
   return blocks.map((b, i) => {
     switch (b.type) {
       case "code":
+        if (!b.text.trim()) {
+          return (
+            <pre key={i} className="md-pre">
+              <code>{b.text}</code>
+            </pre>
+          );
+        }
         return (
-          <pre key={i} className="md-pre">
-            <code>{b.text}</code>
-          </pre>
+          <div key={i} className="md-codeblock">
+            <pre className="md-pre">
+              <code>{b.text}</code>
+            </pre>
+            <CodeCopyButton text={b.text} />
+          </div>
         );
       case "math":
         return (
