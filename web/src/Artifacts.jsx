@@ -15,6 +15,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { artifactState, artifactVersion } from "./artifactsOpened.js";
 import { ApiError, fetchArtifactBytes, replaceArtifact, replaceErrorMessage, uploadArtifact } from "./api.js";
 import { ago, itemNum, name as participantLabel, submitOnModEnter } from "./backlogFormat.js";
 import { MemoMarkdown } from "./Markdown.jsx";
@@ -110,6 +111,8 @@ async function downloadArtifact(wsId, token, art, onError) {
 export default function Artifacts({
   artifacts,
   setArtifacts,
+  opened = null,
+  onOpened = null,
   artifactFile,
   items,
   participants,
@@ -128,6 +131,7 @@ export default function Artifacts({
         file={artifactFile}
         artifacts={artifacts}
         setArtifacts={setArtifacts}
+        onOpened={onOpened}
         items={items}
         participants={participants}
         workspace={workspace}
@@ -144,6 +148,7 @@ export default function Artifacts({
     <ArtifactListScreen
       artifacts={artifacts}
       setArtifacts={setArtifacts}
+      opened={opened}
       items={items}
       participants={participants}
       workspace={workspace}
@@ -156,7 +161,7 @@ export default function Artifacts({
   );
 }
 
-function ArtifactListScreen({ artifacts, setArtifacts, items, participants, workspace, token, call, onError, head, error }) {
+function ArtifactListScreen({ artifacts, setArtifacts, opened, items, participants, workspace, token, call, onError, head, error }) {
   const [filter, setFilter] = useState("all");
   const [uploading, setUploading] = useState(false);
   const [copiedName, setCopiedName] = useState("");
@@ -280,8 +285,9 @@ function ArtifactListScreen({ artifacts, setArtifacts, items, participants, work
                 participants,
               );
               const hasCustomTitle = art.title && art.title !== art.name;
+              const unread = opened ? artifactState(art, opened) : "";
               return (
-                <div key={art.id} className="artifact-row">
+                <div key={art.id} className={unread ? "artifact-row artifact-row-unread" : "artifact-row"}>
                   <div className="artifact-row-icon">
                     <ArtifactTypeIcon artifact={art} />
                   </div>
@@ -291,6 +297,9 @@ function ArtifactListScreen({ artifacts, setArtifacts, items, participants, work
                         {hasCustomTitle ? art.title : art.name}
                       </a>
                       {hasCustomTitle && <code className="artifact-filename">{art.name}</code>}
+                      {unread && (
+                        <span className="chip artifact-unread-chip">{unread === "new" ? "New" : "Updated"}</span>
+                      )}
                       <span className="chip">v{art.version}</span>
                       {art.item_id && (
                         <a
@@ -380,6 +389,7 @@ function ArtifactViewer({
   file,
   artifacts,
   setArtifacts,
+  onOpened,
   items,
   participants,
   workspace,
@@ -408,6 +418,14 @@ function ArtifactViewer({
     [artifacts, file],
   );
   const artifact = metaFromList || fetchedMeta;
+  // Opening an artifact marks the version you see as read (#462); a newer
+  // version arriving while it is open is seen too.
+  const onOpenedRef = useRef(onOpened);
+  onOpenedRef.current = onOpened;
+  const shownVersion = artifact ? artifactVersion(artifact) : 0;
+  useEffect(() => {
+    if (artifact?.id && !notFound) onOpenedRef.current?.(artifact);
+  }, [artifact?.id, shownVersion, notFound]);
   const kind = useMemo(() => (artifact ? artifactKind(artifact) : "binary"), [artifact]);
   const isSvg = Boolean(artifact && (artifact.name.toLowerCase().endsWith(".svg") || artifact.mime_type === "image/svg+xml"));
   const needsText = Boolean(artifact && (kind === "markdown" || kind === "html" || kind === "json" || kind === "text" || isSvg));
