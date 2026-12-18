@@ -356,6 +356,30 @@ test("Markdown renders inline $...$, display $$...$$, currency guards, and malfo
   }
 });
 
+test("Markdown fenced code blocks get a copy button; empty blocks and inline code do not (#463)", () => {
+  const html = renderWithTheme(
+    React.createElement(Markdown, { text: "Run `make web` then:\n```\ngo test ./...\n```" }),
+  );
+  assert.equal((html.match(/class="md-codeblock"/g) || []).length, 1);
+  assert.match(html, /<div class="md-codeblock"><pre class="md-pre"><code>go test \.\/\.\.\.<\/code><\/pre><button/);
+  assert.match(html, /aria-label="Copy code"/);
+  assert.match(html, /role="status" aria-live="polite"/);
+  // The button is a sibling of the <pre>, so the code's text stays exactly the code.
+  const pre = html.match(/<pre class="md-pre">([\s\S]*?)<\/pre>/)[1];
+  assert.equal(pre, "<code>go test ./...</code>");
+  // Inline code stays a plain span.
+  assert.match(html, /<code class="md-code">make web<\/code>/);
+  assert.equal((html.match(/Copy code/g) || []).length, 2, "one button: aria-label and title");
+
+  const empty = renderWithTheme(React.createElement(Markdown, { text: "```\n   \n```" }));
+  assert.ok(empty.includes('class="md-pre"'));
+  assert.ok(!empty.includes("md-codeblock"));
+  assert.ok(!empty.includes("Copy code"));
+
+  const two = renderWithTheme(React.createElement(Markdown, { text: "```\na\n```\n\n```\nb\n```" }));
+  assert.equal((two.match(/aria-label="Copy code"/g) || []).length, 2);
+});
+
 test("MessageFold registers a single shared selectionchange listener and expands matching fold", () => {
   const {
     default: MessageFold,
