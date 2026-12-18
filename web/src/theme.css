@@ -6184,6 +6184,23 @@ button.md-mention-chip.md-mention-me:hover {
   color: var(--link);
 }
 
+/* An artifact you have not opened, or not since it changed (#462): a soft
+   accent fill, a bolder title and a New / Updated chip, cleared once you
+   open it. */
+.artifact-row-unread {
+  background: var(--accent-soft);
+}
+
+.artifact-row-unread .artifact-row-title {
+  font-weight: var(--weight-ui-semibold);
+}
+
+.artifact-unread-chip.chip {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: var(--weight-ui-semibold);
+}
+
 .artifact-filename {
   padding: 1px 6px;
   border-radius: var(--radius-xs);
