@@ -4514,6 +4514,12 @@ html.reordering * {
   text-decoration: underline;
 }
 
+/* #467: a reference to the item being read reads "#N (this item)". */
+.md-item-self-label {
+  color: var(--text-muted);
+  font-weight: var(--weight-ui);
+}
+
 .md-mention {
   color: var(--accent);
   font-weight: var(--weight-ui-medium);
