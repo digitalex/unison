@@ -25,6 +25,7 @@ let IdeasModule;
 let ChatModule;
 let MentionModule;
 let AppThemeModule;
+let KanbanModule;
 
 function collectSourceFiles(dir) {
   const out = [];
@@ -63,6 +64,7 @@ before(async () => {
   ChatModule = await vite.ssrLoadModule("/src/Chat.jsx");
   MentionModule = await vite.ssrLoadModule("/src/mentions.jsx");
   AppThemeModule = await vite.ssrLoadModule("/src/ui/AppTheme.jsx");
+  KanbanModule = await vite.ssrLoadModule("/src/Kanban.jsx");
 });
 
 after(async () => {
@@ -394,6 +396,50 @@ test("Markdown fenced code blocks get a copy button; empty blocks and inline cod
 
   const two = renderWithTheme(React.createElement(Markdown, { text: "```\na\n```\n\n```\nb\n```" }));
   assert.equal((two.match(/aria-label="Copy code"/g) || []).length, 2);
+});
+
+test("Kanban folds paused items into a collapsible Paused section atop Backlog, keeping 3 columns (#468)", () => {
+  const { default: Kanban } = KanbanModule;
+  const card = (id, status, position) => ({ id, number: id, title: `Item ${id}`, status, position, prs: [], needs: [], created_by: 1, created_at: 1, updated_at: 1 });
+  const reorder = { arrange: (_g, l) => l, classesFor: () => [], isLifted: () => false, pointerDown() {}, keyDown() {} };
+  const board = (groups, extra = {}) =>
+    renderWithTheme(
+      React.createElement(Kanban, {
+        groups,
+        done: [],
+        pending: [],
+        participants: [],
+        me: null,
+        repos: [],
+        run() {},
+        reorder,
+        onOpen() {},
+        onAdd() {},
+        ...extra,
+      }),
+    );
+  const withPaused = { in_progress: [card(5, "in_progress", 1)], open: [card(1, "open", 2), card(3, "open", 4)], paused: [card(2, "paused", 3)] };
+
+  const collapsed = board(withPaused);
+  assert.equal((collapsed.match(/class="kanban-col"/g) || []).length, 3, "still three columns");
+  assert.match(collapsed, /class="kanban-paused has-next"/);
+  assert.match(collapsed, /<button type="button" class="kanban-paused-head" aria-expanded="false">[\s\S]*?<span>Paused<\/span><span class="count">1<\/span>/);
+  assert.ok(!collapsed.includes("Item 2"), "paused cards are hidden while collapsed");
+  assert.ok(collapsed.includes("Item 1") && collapsed.includes("Item 3"));
+  // The Paused section comes first in the Backlog column, before the open cards.
+  assert.ok(collapsed.indexOf("kanban-paused-head") < collapsed.indexOf("Item 1"));
+
+  const searching = board(withPaused, { isFiltering: true });
+  assert.match(searching, /class="kanban-paused-head" aria-expanded="true"/);
+  assert.match(searching, /data-id="2" data-status="paused" data-group="paused"/, "paused cards reorder among themselves");
+  assert.match(searching, /data-id="1" data-status="open" data-group="open"/);
+
+  const none = board({ in_progress: [], open: [card(1, "open", 1)], paused: [] });
+  assert.ok(!none.includes("kanban-paused"), "no Paused chrome without paused items");
+
+  const onlyPaused = board({ in_progress: [], open: [], paused: [card(2, "paused", 1)] });
+  assert.match(onlyPaused, /class="kanban-paused"/, "no divider when nothing follows");
+  assert.ok(!onlyPaused.includes("Nothing queued."));
 });
 
 test("MessageFold registers a single shared selectionchange listener and expands matching fold", () => {
