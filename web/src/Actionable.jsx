@@ -643,7 +643,7 @@ function NotifyItemRow({
           </div>
           {entry.body && (
             <div className="todo-body">
-              <MemoMarkdown text={entry.body} />
+              <MemoMarkdown text={entry.body} currentItemNumber={num} />
             </div>
           )}
           {entry.choices?.length > 0 && (
@@ -792,7 +792,7 @@ function TodoRow({
           </div>
           {todo.body && (
             <div className="todo-body">
-              <MemoMarkdown text={todo.body} />
+              <MemoMarkdown text={todo.body} currentItemNumber={todo.item_id ? linkedNum : undefined} />
             </div>
           )}
           <div className="todo-sub">
