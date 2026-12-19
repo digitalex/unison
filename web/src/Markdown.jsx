@@ -18,15 +18,19 @@ export { refersToPR };
 // (rendered small), --- rules and GFM pipe tables (#403). Inline: **bold** __bold__ *italic*
 // _italic_ ~~strike~~ `code` [text](url), ![alt](workspace image path)
 // (uploaded images only, #292), bare URLs, @mentions, #N backlog
-// item references (links that open the item, #98) and backslash escapes. Unclosed markers render literally. Every scan is linear-time
+// item references (links that open the item, #98; a reference to the
+// current item reads "#N (this item)", #467) and backslash escapes. Unclosed markers render literally. Every scan is linear-time
 // (closing-marker searches are memoized), and nesting depth is capped.
 
 const MAX_DEPTH = 4;
 
-function markdownPropsEqual(prev, next) {
+export function markdownPropsEqual(prev, next) {
   if (prev.text !== next.text) return false;
   const s = String(next.text ?? "");
-  if (s.includes("#") && prev.itemsByNumber !== next.itemsByNumber) {
+  if (
+    s.includes("#") &&
+    (prev.itemsByNumber !== next.itemsByNumber || prev.currentItemNumber !== next.currentItemNumber)
+  ) {
     return false;
   }
   if (s.includes("@")) {
@@ -39,12 +43,20 @@ function markdownPropsEqual(prev, next) {
   return true;
 }
 
-const MarkdownContent = memo(function MarkdownContent({ text, participants, itemsByNumber, me, onMentionClick }) {
+const MarkdownContent = memo(function MarkdownContent({
+  text,
+  participants,
+  itemsByNumber,
+  currentItemNumber,
+  me,
+  onMentionClick,
+}) {
   return (
     <div className="md">
       {renderBlocks(parseBlocks(String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0, { tables: 0 }), {
         participants,
         itemsByNumber,
+        currentItemNumber: Number(currentItemNumber) || 0,
         me,
         onMentionClick,
       })}
@@ -52,13 +64,17 @@ const MarkdownContent = memo(function MarkdownContent({ text, participants, item
   );
 }, markdownPropsEqual);
 
-export default function Markdown({ text }) {
+// currentItemNumber (#467) is the number of the backlog item the text
+// belongs to (its description, comments, close note or linked chat); a #N
+// reference to that item renders as "#N (this item)".
+export default function Markdown({ text, currentItemNumber }) {
   const mentions = useMentions();
   return (
     <MarkdownContent
       text={text}
       participants={mentions.participants}
       itemsByNumber={mentions.itemsByNumber}
+      currentItemNumber={currentItemNumber}
       me={mentions.me}
       onMentionClick={mentions.onMentionClick}
     />
@@ -668,9 +684,11 @@ function renderInline(s, depth = 0, mentions = {}) {
         const itemTitle = it
           ? `#${m[0]}: ${it.title} (${(it.status || "open").replace(/_/g, " ")})`
           : `Open backlog item #${m[0]}`;
+        const self = num === mentions.currentItemNumber;
         push(
-          <a key={i} className="md-item" title={itemTitle} {...itemLink(num)}>
+          <a key={i} className={self ? "md-item md-item-self" : "md-item"} title={itemTitle} {...itemLink(num)}>
             #{m[0]}
+            {self && <span className="md-item-self-label"> (this item)</span>}
           </a>,
         );
         i += 1 + m[0].length;
