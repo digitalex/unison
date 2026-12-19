@@ -17,6 +17,7 @@ import {
 } from "./backlogView.jsx";
 import Kanban from "./Kanban.jsx";
 import { partitionDoneItems } from "./doneRecurring.js";
+import { partitionPaused } from "./backlogPaused.js";
 import { OPEN_ITEM } from "./nav.js";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import { RecurringMarker } from "./Recurring.jsx";
@@ -84,10 +85,12 @@ export default function Backlog({ section = null, sections = [], items, allItems
     [isFiltering, lookupItems, trimmedQuery],
   );
   const { queued, groups, extraStatuses, done } = useMemo(() => buildBacklogStatusView(visibleItems, sort), [visibleItems, sort]);
+  // The board's Backlog column: open items, with paused ones in their own
+  // collapsible sub-section and reorder group (#468).
   const kanbanGroups = useMemo(
     () => ({
       in_progress: groups.in_progress,
-      open: queued.filter((it) => it.status !== "in_progress"),
+      ...partitionPaused(queued.filter((it) => it.status !== "in_progress")),
     }),
     [groups.in_progress, queued],
   );
