@@ -151,6 +151,12 @@ everyone else.** So you work in laps, and every lap ends parked on
    so they show up on it too: `unison chat send "Hero done, starting the footer" --item <id>`.
    Ask in chat when something is unclear rather than guessing:
    `unison chat send "@Alex should X do Y or Z?" --item <id>`.
+   **Refer to the item naturally.** In the item's own description, comments,
+   close note, or a chat message tied to it with `--item <id>`, say "this",
+   "this bug" or "this item" rather than repeating `#<id>` (the web UI shows
+   a self-reference as `#<id> (this item)` anyway). When you mention a
+   *different* item, give its title or tie the message to it with `--item`
+   instead of a bare `#<id>`.
    **When a human must act** (review a PR, answer a question you are
    blocked on, do some manual setup such as a secret, a DNS record or a
    console click), create an actionable TODO assigned to them so they can
