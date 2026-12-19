@@ -505,6 +505,17 @@ textarea.control {
   gap: var(--space-s);
 }
 
+/* Settings → General: the review policy sits below the form (#458). */
+.review-policy {
+  margin-top: var(--space-l);
+}
+.review-policy-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-xs);
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -5545,6 +5556,12 @@ button.md-mention-chip.md-mention-me:hover {
   .settings-body .field {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-xxs);
+  }
+
+  /* The phone rule above hides segmented controls in toolbars; in Settings
+     they are the control itself (review policy, feedback, notifications). */
+  .settings-body .seg {
+    display: inline-flex;
   }
 
   .settings-body .form > .actions-row {

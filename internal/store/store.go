@@ -80,6 +80,11 @@ type Workspace struct {
 	// FeedbackEnabled turns on the workspace's built-in Send feedback dialog
 	// and Feedback triage view (#281).
 	FeedbackEnabled bool `json:"feedback_enabled"`
+	// ReviewPolicy is how agents land pull requests here (#458): "ship"
+	// (auto-merge unless risky) or "review" (a human approves every PR
+	// before it merges). Always one of the two: an unset policy reads as
+	// DefaultReviewPolicy.
+	ReviewPolicy string `json:"review_policy"`
 	// HasInstructions, InstructionsPath and InstructionsUpdatedAt summarize the
 	// workspace's opt-in agent instructions without shipping the full body in
 	// workspace listings; read the body via GetWorkspaceInstructions.
@@ -363,12 +368,12 @@ func (l *eventLog) add(ws, typ string, actor int64, data any) error {
 
 // workspaceCols are read by scanWorkspace; the token and instructions flags
 // report presence without shipping the token or full instructions body.
-const workspaceCols = `id, name, repo_url, canvas_url, COALESCE(product_url, ''), created_at, COALESCE(owner_user_id, 0), CASE WHEN COALESCE(github_token, '') = '' THEN 0 ELSE 1 END, feedback_enabled, CASE WHEN COALESCE(instructions, '') = '' THEN 0 ELSE 1 END, COALESCE(instructions_path, ''), COALESCE(instructions_updated_at, 0)`
+const workspaceCols = `id, name, repo_url, canvas_url, COALESCE(product_url, ''), created_at, COALESCE(owner_user_id, 0), CASE WHEN COALESCE(github_token, '') = '' THEN 0 ELSE 1 END, feedback_enabled, CASE WHEN COALESCE(instructions, '') = '' THEN 0 ELSE 1 END, COALESCE(instructions_path, ''), COALESCE(instructions_updated_at, 0), COALESCE(review_policy, '')`
 
 func scanWorkspace(row interface{ Scan(...any) error }) (*Workspace, error) {
 	var w Workspace
 	var hasToken, hasInstructions int64
-	if err := row.Scan(&w.ID, &w.Name, &w.RepoURL, &w.CanvasURL, &w.ProductURL, &w.CreatedAt, &w.OwnerID, &hasToken, &w.FeedbackEnabled, &hasInstructions, &w.InstructionsPath, &w.InstructionsUpdatedAt); err != nil {
+	if err := row.Scan(&w.ID, &w.Name, &w.RepoURL, &w.CanvasURL, &w.ProductURL, &w.CreatedAt, &w.OwnerID, &hasToken, &w.FeedbackEnabled, &hasInstructions, &w.InstructionsPath, &w.InstructionsUpdatedAt, &w.ReviewPolicy); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -378,7 +383,32 @@ func scanWorkspace(row interface{ Scan(...any) error }) (*Workspace, error) {
 	w.Links = []Link{}
 	w.HasGitHubToken = hasToken == 1
 	w.HasInstructions = hasInstructions == 1
+	if w.ReviewPolicy == "" {
+		w.ReviewPolicy = DefaultReviewPolicy
+	}
 	return &w, nil
+}
+
+// Review policies (#458): how agents land pull requests in a workspace.
+const (
+	// ReviewPolicyShip: agents turn on auto-merge so a PR merges once its
+	// checks pass, and leave only risky PRs for a human.
+	ReviewPolicyShip = "ship"
+	// ReviewPolicyReview: every PR waits for a human's approval.
+	ReviewPolicyReview = "review"
+	// DefaultReviewPolicy applies while a workspace has not chosen one. It
+	// keeps the behaviour agents followed before the setting existed.
+	DefaultReviewPolicy = ReviewPolicyShip
+)
+
+// NormalizeReviewPolicy validates a review policy: "ship", "review", or ""
+// (the default), case-insensitively.
+func NormalizeReviewPolicy(v string) (string, error) {
+	switch p := strings.ToLower(strings.TrimSpace(v)); p {
+	case "", ReviewPolicyShip, ReviewPolicyReview:
+		return p, nil
+	}
+	return "", fmt.Errorf("%w: review_policy must be %q or %q, not %q", ErrInvalid, ReviewPolicyReview, ReviewPolicyShip, v)
 }
 
 // NewWorkspace holds the parameters for creating a workspace, including
@@ -390,6 +420,7 @@ type NewWorkspace struct {
 	Repos            []RepoInput
 	Instructions     string
 	InstructionsPath string
+	ReviewPolicy     string // "", "ship" or "review"
 }
 
 // CreateWorkspace creates a workspace. repoURL (if set) becomes its first
@@ -420,6 +451,10 @@ func (s *Store) CreateWorkspaceWith(ctx context.Context, creatorID int64, nw New
 	if err != nil {
 		return nil, nil, err
 	}
+	reviewPolicy, err := NormalizeReviewPolicy(nw.ReviewPolicy)
+	if err != nil {
+		return nil, nil, err
+	}
 	repos := append([]RepoInput(nil), nw.Repos...)
 	if u := strings.TrimSpace(nw.RepoURL); u != "" {
 		repos = append([]RepoInput{{URL: u}}, repos...)
@@ -435,8 +470,8 @@ func (s *Store) CreateWorkspaceWith(ctx context.Context, creatorID int64, nw New
 		if instructions != "" || instructionsPath != "" {
 			instrUpdated = log.now
 		}
-		if _, err := t.Exec(`INSERT INTO workspaces (id, name, repo_url, canvas_url, created_at, owner_user_id, instructions, instructions_path, instructions_updated_at) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)`,
-			id, name, strings.TrimSpace(nw.CanvasURL), log.now, owner, instructions, instructionsPath, instrUpdated); err != nil {
+		if _, err := t.Exec(`INSERT INTO workspaces (id, name, repo_url, canvas_url, created_at, owner_user_id, instructions, instructions_path, instructions_updated_at, review_policy) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?)`,
+			id, name, strings.TrimSpace(nw.CanvasURL), log.now, owner, instructions, instructionsPath, instrUpdated, reviewPolicy); err != nil {
 			return err
 		}
 		for _, in := range repos {
@@ -624,6 +659,10 @@ type WorkspacePatch struct {
 	GitHubToken *string `json:"github_token"`
 	// FeedbackEnabled turns built-in Send feedback and triage on or off (#281).
 	FeedbackEnabled *bool `json:"feedback_enabled"`
+	// ReviewPolicy sets how agents land PRs (#458): "ship", "review", or ""
+	// for the default. Only a person may change it: it decides what agents
+	// may merge on their own.
+	ReviewPolicy *string `json:"review_policy"`
 }
 
 // UpdateWorkspace applies a patch to a workspace.
@@ -668,6 +707,23 @@ func (s *Store) UpdateWorkspace(ctx context.Context, id string, actor int64, p W
 		}
 		if p.FeedbackEnabled != nil {
 			if _, err := t.Exec(`UPDATE workspaces SET feedback_enabled = ? WHERE id = ?`, *p.FeedbackEnabled, id); err != nil {
+				return err
+			}
+		}
+		if p.ReviewPolicy != nil {
+			policy, err := NormalizeReviewPolicy(*p.ReviewPolicy)
+			if err != nil {
+				return err
+			}
+			if actor != 0 {
+				var sponsor sql.NullInt64
+				if err := t.QueryRow(`SELECT sponsor_user_id FROM participants WHERE workspace_id = ? AND id = ?`, id, actor).Scan(&sponsor); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				} else if sponsor.Valid {
+					return fmt.Errorf("%w: only a person can change the review policy", ErrForbidden)
+				}
+			}
+			if _, err := t.Exec(`UPDATE workspaces SET review_policy = ? WHERE id = ?`, policy, id); err != nil {
 				return err
 			}
 		}
