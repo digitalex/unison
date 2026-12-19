@@ -202,7 +202,7 @@ export function ItemDialog({ item, items = [], sections = [], messages = [], upd
         <EditForm item={item} sections={sections} path={path} run={run} onReloadMe={onReloadMe} onDone={() => setEditing(false)} />
       ) : (
         <>
-          <div className="item-description">{item.body ? <MemoMarkdown text={item.body} /> : <p className="muted">No description.</p>}</div>
+          <div className="item-description">{item.body ? <MemoMarkdown text={item.body} currentItemNumber={num} /> : <p className="muted">No description.</p>}</div>
           {item.choices?.length > 0 && (
             <DecisionCard item={item} path={path} participants={stableParticipants} run={run} onReloadMe={onReloadMe} />
           )}
@@ -894,6 +894,7 @@ function mergeAddedEntries(fetched, addedMap) {
 
 const ThreadEntryRow = memo(function ThreadEntryRow({
   entry: m,
+  itemNumber,
   author,
   authorName,
   participants,
@@ -952,7 +953,7 @@ const ThreadEntryRow = memo(function ThreadEntryRow({
         )}
       </div>
       <div className="comment-body">
-        <MemoMarkdown text={m.body} />
+        <MemoMarkdown text={m.body} currentItemNumber={itemNumber} />
       </div>
       {isChat && m.action_required && (
         <ActionLine message={m} participants={participants} me={me} asksMe={asksMe} needsMe={needsMe} onDone={(done) => onDone(m, done)} />
@@ -1250,6 +1251,7 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
             <ThreadEntryRow
               key={entryKey(m)}
               entry={m}
+              itemNumber={itemNum(item)}
               author={participantById.get(m.author_id)}
               authorName={name(participants, m.author_id)}
               participants={participants}
@@ -1274,7 +1276,7 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
   );
 }
 
-const CommentRow = memo(function CommentRow({ comment: c, authorName, canDelete, onDelete }) {
+const CommentRow = memo(function CommentRow({ comment: c, itemNumber, authorName, canDelete, onDelete }) {
   return (
     <div className={c.pending ? "comment comment-pending" : "comment"} aria-busy={c.pending || undefined}>
       <div className="comment-head">
@@ -1296,7 +1298,7 @@ const CommentRow = memo(function CommentRow({ comment: c, authorName, canDelete,
         )}
       </div>
       <div className="comment-body">
-        <MemoMarkdown text={c.body} />
+        <MemoMarkdown text={c.body} currentItemNumber={itemNumber} />
       </div>
     </div>
   );
@@ -1404,6 +1406,7 @@ export function Comments({ item, path, participants, me, call, run, title = "Com
         <CommentRow
           key={c.id}
           comment={c}
+          itemNumber={itemNum(item)}
           authorName={name(participants, c.author_id)}
           canDelete={!c.pending && me?.id === c.author_id}
           onDelete={remove}

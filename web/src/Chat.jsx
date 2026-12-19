@@ -767,7 +767,7 @@ function Message({ workspaceId, message, inThread = false, inMainLog = false, on
         </span>
         <div className="text">
           <MessageFold text={message.body} forceExpand={flashed === message.id}>
-            <Markdown text={message.body} />
+            <Markdown text={message.body} currentItemNumber={message.item ? itemNum(message.item) : undefined} />
           </MessageFold>
         </div>
         {message.item && (

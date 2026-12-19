@@ -16,6 +16,7 @@ let GraphicalProvider;
 let graphicalTheme;
 let LatexMath;
 let Markdown;
+let MarkdownModule;
 let MessageFoldModule;
 let CopyLinkModule;
 let NavModule;
@@ -57,7 +58,8 @@ before(async () => {
   GraphicalProvider = graphical.GraphicalProvider;
   graphicalTheme = graphical.theme;
   LatexMath = (await vite.ssrLoadModule("/src/math.jsx")).default;
-  Markdown = (await vite.ssrLoadModule("/src/Markdown.jsx")).default;
+  MarkdownModule = await vite.ssrLoadModule("/src/Markdown.jsx");
+  Markdown = MarkdownModule.default;
   MessageFoldModule = await vite.ssrLoadModule("/src/MessageFold.jsx");
   CopyLinkModule = await vite.ssrLoadModule("/src/ui/CopyLinkButton.jsx");
   NavModule = await vite.ssrLoadModule("/src/nav.js");
@@ -829,4 +831,33 @@ test("AppTheme renders GraphicalProvider with resolved colorMode and theme.css m
   assert.ok(css.includes(':root[data-color-mode="light"]'));
   assert.ok(css.includes(':root[data-color-mode="dark"]'));
   assert.ok(css.includes('[data-color-mode="dark"] .shot-dark'));
+});
+
+test("Markdown labels a #N reference to the current item as (this item), keeping cross-references compact (#467)", () => {
+  const { MentionProvider } = MentionModule;
+  const items = [
+    { id: 42, number: 42, title: "Fix login", status: "in_progress" },
+    { id: 7, number: 7, title: "Docs", status: "open" },
+  ];
+  const render = (text, currentItemNumber) =>
+    renderWithTheme(
+      React.createElement(
+        MentionProvider,
+        { participants: [], items, me: null },
+        React.createElement(Markdown, { text, currentItemNumber }),
+      ),
+    );
+  const html = render("Closing #42 now; see #7 and #999.", 42);
+  assert.match(html, /class="md-item md-item-self"[^>]*title="#42: Fix login \(in progress\)"[^>]*>#42<span class="md-item-self-label"> \(this item\)<\/span><\/a>/);
+  assert.match(html, /class="md-item"[^>]*title="#7: Docs \(open\)"[^>]*>#7<\/a>/);
+  assert.match(html, /class="md-item"[^>]*title="Open backlog item #999"[^>]*>#999<\/a>/);
+  assert.equal((html.match(/\(this item\)/g) || []).length, 1);
+  // Without an item context, nothing is a self-reference.
+  assert.doesNotMatch(render("Closing #42.", undefined), /this item/);
+  // The memo re-renders when the current item changes, but only for text with a #.
+  const { markdownPropsEqual } = MarkdownModule;
+  const base = { text: "see #42", itemsByNumber: null, currentItemNumber: 42 };
+  assert.equal(markdownPropsEqual(base, { ...base }), true);
+  assert.equal(markdownPropsEqual(base, { ...base, currentItemNumber: 7 }), false);
+  assert.equal(markdownPropsEqual({ ...base, text: "plain" }, { ...base, text: "plain", currentItemNumber: 7 }), true);
 });

@@ -402,7 +402,7 @@ function NotifyItemRow({ workspaceId, entry, participants, repos, showAssignee, 
           </div>
           {item.body && (
             <div className="todo-body">
-              <MemoMarkdown text={item.body} />
+              <MemoMarkdown text={item.body} currentItemNumber={num} />
             </div>
           )}
           {item.choices?.length > 0 && (
@@ -515,7 +515,7 @@ function TodoRow({ workspaceId, todo, flashed = false, items, participants, repo
           </div>
           {todo.body && (
             <div className="todo-body">
-              <MemoMarkdown text={todo.body} />
+              <MemoMarkdown text={todo.body} currentItemNumber={todo.item_id ? linkedNum : undefined} />
             </div>
           )}
           <div className="todo-sub">
