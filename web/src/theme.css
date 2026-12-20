@@ -4557,13 +4557,15 @@ html.reordering * {
   box-shadow: inset 0 var(--border-s) 0 var(--border);
 }
 
-.md-item {
+.md-item,
+.md-pr {
   color: var(--link);
   font-weight: var(--weight-ui-medium);
   text-decoration: none;
 }
 
-.md-item:hover {
+.md-item:hover,
+.md-pr:hover {
   text-decoration: underline;
 }
 

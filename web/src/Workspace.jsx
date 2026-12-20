@@ -50,6 +50,7 @@ import { rememberSeen, storedSeen } from "./chatRead.js";
 import UpdateBar from "./UpdateBar.jsx";
 import { versionWatch } from "./updatePrompt.js";
 
+const EMPTY_REPOS = [];
 const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
 const DORMANT_WINDOW_MS = 15 * 60 * 1000;
 const CHAT_PAGE = 50;
@@ -759,7 +760,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
 
   return (
     <ImageUpload.Provider value={uploader}>
-    <MentionProvider participants={stableParticipants} items={backlog} me={me}>
+    <MentionProvider participants={stableParticipants} items={backlog} repos={workspace?.repos || EMPTY_REPOS} me={me}>
     <div
       ref={shellRef}
       className={joined ? "shell" : "shell shell-unjoined"}
