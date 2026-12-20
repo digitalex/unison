@@ -9,6 +9,7 @@ import { itemLink, spaLink } from "./nav.js";
 import { parseTable, startsTable } from "./mdTable.js";
 import { matchDetails, startsDetails } from "./mdDetails.js";
 import CodeCopyButton from "./ui/CodeCopyButton.jsx";
+import TableFrame from "./ui/TableFrame.jsx";
 
 export { refersToPR };
 
@@ -28,7 +29,7 @@ export { refersToPR };
 const MAX_DEPTH = 4;
 
 export function markdownPropsEqual(prev, next) {
-  if (prev.text !== next.text) return false;
+  if (prev.text !== next.text || Boolean(prev.tableTools) !== Boolean(next.tableTools)) return false;
   const s = String(next.text ?? "");
   if (
     s.includes("#") &&
@@ -54,6 +55,7 @@ const MarkdownContent = memo(function MarkdownContent({
   itemsByNumber,
   currentItemNumber,
   prContext,
+  tableTools,
   me,
   onMentionClick,
 }) {
@@ -64,6 +66,7 @@ const MarkdownContent = memo(function MarkdownContent({
         itemsByNumber,
         currentItemNumber: Number(currentItemNumber) || 0,
         prContext,
+        tableTools: Boolean(tableTools),
         me,
         onMentionClick,
       })}
@@ -74,7 +77,9 @@ const MarkdownContent = memo(function MarkdownContent({
 // currentItemNumber (#467) is the number of the backlog item the text
 // belongs to (its description, comments, close note or linked chat); a #N
 // reference to that item renders as "#N (this item)".
-export default function Markdown({ text, currentItemNumber }) {
+// tableTools (#475) gives wide tables overflow cues and an expand view; the
+// artifact viewer turns it on.
+export default function Markdown({ text, currentItemNumber, tableTools }) {
   const mentions = useMentions();
   return (
     <MarkdownContent
@@ -83,6 +88,7 @@ export default function Markdown({ text, currentItemNumber }) {
       itemsByNumber={mentions.itemsByNumber}
       currentItemNumber={currentItemNumber}
       prContext={mentions.prContext}
+      tableTools={tableTools}
       me={mentions.me}
       onMentionClick={mentions.onMentionClick}
     />
@@ -386,32 +392,44 @@ function renderList(list, key, mentions) {
 // horizontally when the table is wider than its column.
 function renderTable(table, key, mentions) {
   const align = (c) => (table.aligns[c] ? { textAlign: table.aligns[c] } : undefined);
+  const label = `Table ${table.number}`;
+  const body = (
+    <table className="md-table">
+      <thead>
+        <tr>
+          {table.header.map((cell, c) => (
+            <th key={c} scope="col" style={align(c)}>
+              {renderInline(cell, 0, mentions)}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      {table.rows.length > 0 && (
+        <tbody>
+          {table.rows.map((row, r) => (
+            <tr key={r}>
+              {row.map((cell, c) => (
+                <td key={c} style={align(c)}>
+                  {renderInline(cell, 0, mentions)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      )}
+    </table>
+  );
+  // The artifact viewer adds overflow cues and an expand view (#475).
+  if (mentions.tableTools) {
+    return (
+      <TableFrame key={key} label={label}>
+        {body}
+      </TableFrame>
+    );
+  }
   return (
-    <div key={key} className="md-table-wrap" role="region" aria-label={`Table ${table.number}`} tabIndex={0}>
-      <table className="md-table">
-        <thead>
-          <tr>
-            {table.header.map((cell, c) => (
-              <th key={c} scope="col" style={align(c)}>
-                {renderInline(cell, 0, mentions)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        {table.rows.length > 0 && (
-          <tbody>
-            {table.rows.map((row, r) => (
-              <tr key={r}>
-                {row.map((cell, c) => (
-                  <td key={c} style={align(c)}>
-                    {renderInline(cell, 0, mentions)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        )}
-      </table>
+    <div key={key} className="md-table-wrap" role="region" aria-label={label} tabIndex={0}>
+      {body}
     </div>
   );
 }

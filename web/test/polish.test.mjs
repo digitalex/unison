@@ -934,3 +934,24 @@ test("Markdown renders <details>/<summary> blocks safely, falling back to litera
   assert.doesNotMatch(md("```\n<details>\nx\n</details>\n```"), /<details/);
   assert.doesNotMatch(md("Use `<details>` here"), /<details/);
 });
+
+test("Artifact tables get a frame with overflow tools; other tables and wrapping rules stay plain (#475)", () => {
+  const text = "| Long header name | Another long header |\n| --- | --- |\n| `src/a/very/long/path.js` | x |";
+  const plain = renderWithTheme(React.createElement(Markdown, { text }));
+  assert.match(plain, /<div class="md-table-wrap" role="region" aria-label="Table 1" tabindex="0"><table class="md-table">/);
+  assert.doesNotMatch(plain, /md-table-frame/);
+  const framed = renderWithTheme(React.createElement(Markdown, { text, tableTools: true }));
+  assert.match(framed, /<div class="md-table-frame"><div class="md-table-viewport"><div class="md-table-wrap" role="region" aria-label="Table 1" tabindex="0"><table class="md-table">/);
+  // No overflow is measured on the server, so no Expand control or fades.
+  assert.doesNotMatch(framed, /Expand|fade-(left|right)/);
+
+  const { markdownPropsEqual } = MarkdownModule;
+  assert.equal(markdownPropsEqual({ text: "x" }, { text: "x", tableTools: true }), false);
+
+  const css = fs.readFileSync(path.join(webRoot, "src/theme.css"), "utf8");
+  assert.match(css, /\.md-table th \{[^}]*white-space: normal;[^}]*text-wrap: balance;/);
+  assert.match(css, /\.md-table td \{\s*max-width: 36ch;/);
+  assert.match(css, /\.md-table td :is\(code, a\) \{\s*overflow-wrap: anywhere;/);
+  assert.match(css, /\.md-table-expanded thead th \{[^}]*position: sticky;/);
+  assert.match(css, /@media print \{[^@]*\.md-table-tools/);
+});
