@@ -2932,8 +2932,12 @@ html.resizing * {
 
 .hint {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-muted);
   font-size: var(--size-xxs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .replying {
@@ -3593,6 +3597,59 @@ html.reordering * {
 }
 
 .kanban-done-recurring-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+/* Paused items at the top of the Backlog column (#468), collapsed by
+   default; a divider only when open cards follow. Same look as
+   Done (routines). */
+.kanban-paused {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.kanban-paused.has-next {
+  padding-bottom: var(--space-s);
+  border-bottom: 1px solid var(--border);
+}
+
+.kanban-paused-head {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-xs);
+  padding: var(--space-xxs) var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kanban-paused-head:hover {
+  color: var(--text);
+}
+
+.kanban-paused-head:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: 1px;
+}
+
+.kanban-paused-head .lucide {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.kanban-paused-list {
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
@@ -4358,6 +4415,138 @@ html.reordering * {
   white-space: pre;
 }
 
+/* A fenced code block with its copy button (#463). The wrapper is the panel
+   and does not scroll: the <pre> scrolls in the first column and the button
+   sits in its own column beside it, so it stays pinned and no line of code
+   ever runs under it. The button shows on hover, keyboard focus and after a
+   copy, and always on touch screens. */
+.md-codeblock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+  margin: 2px 0;
+  border-radius: var(--radius-s);
+  background: var(--panel-head);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+}
+
+.md-codeblock > .md-pre {
+  margin: 0;
+  padding-right: var(--space-xxs);
+  background: transparent;
+  box-shadow: none;
+}
+
+.md-codeblock-copy.button.button-icon {
+  --component-presence-opacity: 0;
+  --md-codeblock-copy-size: 28px;
+  --md-codeblock-copy-color: var(--text-muted);
+  margin: 2px 2px 0 0;
+  transition: opacity var(--motion-duration) var(--motion-easing);
+}
+
+.md-codeblock-copy.button.button-icon .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.md-codeblock:hover .md-codeblock-copy.button,
+.md-codeblock-copy.button:focus-visible,
+.md-codeblock-copy.button.copied {
+  --component-presence-opacity: 1;
+}
+
+.md-codeblock-copy.button.button-icon:hover {
+  --md-codeblock-copy-color: var(--text);
+}
+
+.md-codeblock-copy.button.button-icon.copied {
+  --md-codeblock-copy-color: var(--presence-active);
+}
+
+.md-codeblock-copy.button:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: -2px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .md-codeblock-copy.button.button-icon {
+    --component-presence-opacity: 1;
+    --md-codeblock-copy-size: 34px;
+  }
+}
+
+@media print {
+  .md-codeblock-copy,
+  .md-table-tools,
+  .md-table-viewport::before,
+  .md-table-viewport::after {
+    display: none;
+  }
+
+  html.dialog-open {
+    overflow: visible;
+  }
+}
+
+/* #474: <details> blocks: a bordered card whose summary row toggles it. */
+.md-details {
+  min-width: 0;
+  max-width: 100%;
+  margin: 2px 0;
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+}
+
+.md-details-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  padding: var(--space-xxs) var(--space-xs);
+  border-radius: var(--radius-s);
+  font-weight: var(--weight-ui-medium);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.md-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.md-details-summary:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: -2px;
+}
+
+.md-details-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  transition: transform var(--motion-duration, 160ms) var(--motion-easing, ease);
+}
+
+.md-details[open] > .md-details-summary .md-details-chevron {
+  transform: rotate(90deg);
+}
+
+.md-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+  padding: 0 var(--space-xs) var(--space-xs) calc(var(--space-xs) + 14px + var(--space-xxs));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-details-chevron {
+    transition: none;
+  }
+}
+
 .md-quote {
   display: flex;
   flex-direction: column;
@@ -4420,10 +4609,26 @@ html.reordering * {
   overflow-wrap: normal;
 }
 
+/* #475: headers wrap at word boundaries in balanced lines (words never
+   split, so columns can't collapse into strips), and long code or links in
+   body cells may break under a per-cell cap rather than widen the table. */
 .md-table th {
   color: var(--text);
   font-weight: var(--weight-ui-semibold);
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.md-table td {
+  max-width: 36ch;
+}
+
+.md-table td :is(code, a) {
+  overflow-wrap: anywhere;
+}
+
+.md-table td:has(code, a) {
+  min-width: 12ch;
 }
 
 .md-table tr + tr td,
@@ -4431,14 +4636,22 @@ html.reordering * {
   box-shadow: inset 0 var(--border-s) 0 var(--border);
 }
 
-.md-item {
+.md-item,
+.md-pr {
   color: var(--link);
   font-weight: var(--weight-ui-medium);
   text-decoration: none;
 }
 
-.md-item:hover {
+.md-item:hover,
+.md-pr:hover {
   text-decoration: underline;
+}
+
+/* #467: a reference to the item being read reads "#N (this item)". */
+.md-item-self-label {
+  color: var(--text-muted);
+  font-weight: var(--weight-ui);
 }
 
 .md-mention {
@@ -6180,6 +6393,23 @@ button.md-mention-chip.md-mention-me:hover {
   color: var(--link);
 }
 
+/* An artifact you have not opened, or not since it changed (#462): a soft
+   accent fill, a bolder title and a New / Updated chip, cleared once you
+   open it. */
+.artifact-row-unread {
+  background: var(--accent-soft);
+}
+
+.artifact-row-unread .artifact-row-title {
+  font-weight: var(--weight-ui-semibold);
+}
+
+.artifact-unread-chip.chip {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: var(--weight-ui-semibold);
+}
+
 .artifact-filename {
   padding: 1px 6px;
   border-radius: var(--radius-xs);
@@ -6267,7 +6497,6 @@ button.md-mention-chip.md-mention-me:hover {
 
 .artifact-viewer-body {
   padding: var(--space-l);
-  container-type: inline-size;
 }
 
 .artifact-doc {
@@ -6291,27 +6520,156 @@ button.md-mention-chip.md-mention-me:hover {
 
 .artifact-doc .md-p,
 .artifact-doc .md-pre,
+.artifact-doc .md-codeblock,
 .artifact-doc .md-quote,
 .artifact-doc .md-list {
   margin-bottom: var(--space-s);
 }
 
-/* A wide top-level table breaks out of the prose measure, centred on the
-   viewer and capped at its content width (100cqi, not 100vw, so a vertical
-   scrollbar never causes page-level horizontal overflow); wider still, it
-   scrolls inside its wrapper. Narrow tables stay on the prose column, and
-   tables nested in quotes keep their parent's width. */
-.artifact-doc > .md > .md-table-wrap {
-  width: max-content;
-  min-width: 100%;
-  max-width: 100cqi;
-  margin-inline-start: 50%;
-  translate: -50% 0;
+.artifact-doc .md-codeblock > .md-pre {
+  margin-bottom: 0;
+}
+
+/* A top-level table stays on the prose column like every other block (#438):
+   cells wrap to fit, and a table that still cannot fit (many columns, long
+   unbroken tokens) scrolls inside its focusable wrapper, never the page.
+   Tables nested in quotes keep their parent's width. */
+.artifact-doc > .md > .md-table-wrap,
+.artifact-doc > .md > .md-table-frame {
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
   margin-bottom: var(--space-s);
 }
 
-.artifact-doc > .md > .md-table-wrap > .md-table {
+.artifact-doc > .md > .md-table-wrap {
+  overflow-x: auto;
+}
+
+.artifact-doc > .md > .md-table-wrap > .md-table,
+.artifact-doc > .md > .md-table-frame .md-table-wrap > .md-table {
   width: 100%;
+}
+
+/* #475: in the viewer a wide table shows fades on the edges that hide
+   columns, and an Expand control while (and only while) it overflows. */
+.md-table-frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.md-table-viewport {
+  position: relative;
+  min-width: 0;
+}
+
+.md-table-frame .md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.md-table-viewport::before,
+.md-table-viewport::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: var(--space-l);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--motion-duration, 160ms) var(--motion-easing, ease);
+}
+
+.md-table-viewport::before {
+  left: 0;
+  border-radius: var(--radius-s) 0 0 var(--radius-s);
+  background: linear-gradient(to right, color-mix(in srgb, var(--text) 14%, transparent), transparent);
+}
+
+.md-table-viewport::after {
+  right: 0;
+  border-radius: 0 var(--radius-s) var(--radius-s) 0;
+  background: linear-gradient(to left, color-mix(in srgb, var(--text) 14%, transparent), transparent);
+}
+
+.md-table-frame.fade-left > .md-table-viewport::before,
+.md-table-frame.fade-right > .md-table-viewport::after {
+  opacity: 1;
+}
+
+.md-table-tools {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.md-table-expand .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.dialog.md-table-dialog {
+  width: 96vw;
+  max-width: 96vw;
+  height: 90vh;
+  max-height: 90vh;
+}
+
+.md-table-dialog .dialog-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.md-table-expanded {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+}
+
+/* The expanded view has room to scroll both ways: keep tokens whole. */
+.md-table-expanded .md-table td {
+  max-width: none;
+}
+
+.md-table-expanded .md-table td :is(code, a) {
+  overflow-wrap: normal;
+}
+
+.md-table-expanded .md-table td:has(code, a) {
+  min-width: auto;
+}
+
+.md-table-expanded thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+  box-shadow: inset 0 calc(-1 * var(--border-s)) 0 var(--border);
+}
+
+.md-table-expanded.sticky-first tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+
+.md-table-expanded.sticky-first thead tr > :first-child {
+  z-index: 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-table-viewport::before,
+  .md-table-viewport::after {
+    transition: none;
+  }
 }
 
 .artifact-source {
@@ -6747,6 +7105,49 @@ button.md-mention-chip.md-mention-me:hover {
   font-weight: var(--weight-ui-medium);
 }
 
+/* Waiting on the viewer (#478): the accent tone, so "Needs you" stands
+   apart from items that wait on someone else. */
+.waiting-chip-mine {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--panel);
+}
+
+/* The Backlog header's "Needs me" toggle (#478) and its count. */
+.needs-me-toggle {
+  flex: none;
+  gap: var(--space-xxs);
+  white-space: nowrap;
+}
+
+.needs-me-toggle .count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-s);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: var(--size-xxs, 11px);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+
+.needs-me-toggle.needs-me-on {
+  box-shadow: inset 0 0 0 var(--border-s) color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.needs-me-toggle.needs-me-on .count {
+  background: var(--accent);
+  color: var(--panel);
+}
+
+/* Narrow desktop widths: the toggle keeps its icon and count. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .needs-me-toggle .label {
+    display: none;
+  }
+}
+
 .blocker-chip {
   background: var(--surface-muted);
   box-shadow: inset 0 0 0 var(--border-s) var(--border-strong);
@@ -7011,8 +7412,14 @@ button.md-mention-chip.md-mention-me:hover {
   font-size: var(--size-xxs);
 }
 
-.feedback-row-dismissed {
+.feedback-row-dismissed,
+.feedback-row-duplicate {
   opacity: 0.65;
+}
+
+/* Marking a report a duplicate (#476): an inline note field above the actions. */
+.feedback-duplicate-form {
+  margin-top: var(--space-s);
 }
 
 .chip.feedback-severity-high {
@@ -7293,3 +7700,123 @@ button.md-mention-chip.md-mention-me:hover {
   font-size: var(--size-s);
 }
 
+/* Update prompt for a newer frontend build (#451): floats over the page so it
+   neither shifts the layout nor hides an error banner, and never reloads on
+   its own. */
+.update-bar {
+  position: fixed;
+  /* Top centre: the composer and its send button own the bottom edge. */
+  top: var(--space-s);
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: max-content;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  max-width: calc(100vw - 2 * var(--space-m));
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-m);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l, 12px);
+  box-shadow: var(--shadow-m, 0 8px 24px rgba(0, 0, 0, 0.16));
+  font-size: var(--size-s);
+}
+
+/* Message details (#473): supporting material folded under a message's or
+   comment's body, a native <details> so find-in-page can open it. */
+.msg-details {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: var(--space-xxs);
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+}
+
+.msg-details-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  padding: 2px var(--space-xs);
+  border-radius: var(--radius-s);
+  color: var(--text-secondary);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-ui-medium);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.msg-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.msg-details-summary:hover {
+  color: var(--text);
+}
+
+.msg-details-summary:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: -2px;
+}
+
+.msg-details-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transition: transform var(--motion-duration, 160ms) var(--motion-easing, ease);
+}
+
+.msg-details[open] > .msg-details-summary .msg-details-chevron {
+  transform: rotate(90deg);
+}
+
+.msg-details-count {
+  color: var(--text-muted);
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+  max-height: 480px;
+  overflow: auto;
+  padding: 0 var(--space-xs) var(--space-xs) calc(var(--space-xs) + 14px + var(--space-xxs));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-details-chevron {
+    transition: none;
+  }
+}
+
+/* The item-thread composer's "+ Details" drawer (#473). */
+.details-toggle {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--size-xs);
+}
+
+.details-toggle.on {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.item-thread-details-input {
+  margin-top: var(--space-xxs);
+  font-family: var(--font-mono);
+  font-size: var(--size-xs);
+}
+
+@media print {
+  .msg-details-body {
+    max-height: none;
+    overflow: visible;
+  }
+}

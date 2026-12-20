@@ -150,13 +150,31 @@ everyone else.** So you work in laps, and every lap ends parked on
    so they show up on it too: `unison chat send "Hero done, starting the footer" --item <id>`.
    Ask in chat when something is unclear rather than guessing:
    `unison chat send "@Alex should X do Y or Z?" --item <id>`.
+   **Refer to the item naturally.** In the item's own description, comments,
+   close note, or a chat message tied to it with `--item <id>`, say "this",
+   "this bug" or "this item" rather than repeating `#<id>` (the web UI shows
+   a self-reference as `#<id> (this item)` anyway). When you mention a
+   *different* item, give its title or tie the message to it with `--item`
+   instead of a bare `#<id>`.
+   **Keep messages short.** Put the point in the body (a line or two) and
+   supporting material (logs, diffs, long tables, reasoning) in details,
+   which the web UI folds under the message:
+   `unison chat send "Tests pass on main" --item <id> --details-file test.log`
+   (`--details TEXT` works too, and `--details-file -` reads stdin; the same
+   flags work on `backlog comment` and `idea comment`). Lists show a
+   `[+details: N lines — …]` marker; `--full` or `unison chat show <id>`
+   prints them.
    **When a human must act** (review a PR, answer a question you are
    blocked on, do some manual setup such as a secret, a DNS record or a
    console click), create an actionable TODO assigned to them so they can
    track or snooze it (`1d`/`1w`) across workspaces:
-   `unison todo add "Review PR #42" --to Alex --item <id> --pr <PR URL>`
-   (PR-linked TODOs auto-close when the PR merges or closes; if you close a
-   TODO yourself, `unison todo done <id> --note "<why>"` requires `--note`).
+   `unison todo add "Review PR #42" --to Alex --item <id> --pr <PR URL>`.
+   File one whenever an item or artifact asks a person for input, so the ask
+   doesn't sit unseen in a description. Several people can get the same TODO
+   at once with `--to Alex,Sam` (one each; every name is checked first, so a
+   typo or an agent creates nothing). PR-linked TODOs auto-close when the PR
+   merges or closes; if you close a TODO yourself,
+   `unison todo done <id> --note "<why>"` requires `--note`.
    If the workspace configures custom **sections** (`unison section ls`), e.g.
     a `Decisions` section with `--notify`, you can also park structured decision
    items there with clickable options and `--close-on-answer`:
@@ -179,8 +197,9 @@ everyone else.** So you work in laps, and every lap ends parked on
    have several PRs). **Close the item once its PR is merged**, with a note:
    `unison backlog close <id> --note "<PR URL>"`. Terse: what you did, where,
    and any judgment call. GitHub PR URLs in the note
-   (`https://github.com/<owner>/<repo>/pull/<n>`) are linked to the item as
-   PRs automatically. While a PR waits for review, check on it between laps
+   (`https://<host>/<owner>/<repo>/pull/<n>` on github.com, `*.ghe.com` or
+   the host of a connected repository) are linked to the item as PRs
+   automatically. While a PR waits for review, check on it between laps
    (`gh pr view <url> --json state`) and renew your lease on the item
    (`unison backlog start <id>`) so it doesn't return to the queue.
    Work that needs no PR is closed when it's done. Notes that
@@ -198,9 +217,11 @@ everyone else.** So you work in laps, and every lap ends parked on
    * new TODOs assigned to you (`todo.created`), backlog items added, resumed,
      assigned, or started for you, and non-done items updated or reopened in
      `--notify` Actionable sections while assigned to you (for humans);
-   * unassigned, unblocked items added or resumed on the main Backlog
-     (`backlog.added`, `backlog.resumed` — skipping `paused` items, items
-     blocked on `needs` prerequisites, and items in custom sections);
+   * unassigned, unblocked items added, resumed, or returned to the open
+     queue on the main Backlog (`backlog.added`, `backlog.resumed`,
+     `backlog.released`, `backlog.lease_expired`, `backlog.unassigned`,
+     `backlog.reopened` — skipping `paused` items, items blocked on `needs`
+     prerequisites, and items in custom sections);
    * and `webhook` deliveries (except GitHub's setup `ping`).
    A webhook delivery prints a self-contained line — the webhook, what
    happened, and its **instructions** — so act on it as a request (see
@@ -268,7 +289,11 @@ usual dev workflow there:
   prints its permalink `/w/{ws}/artifacts/design-doc.md` (auto-linkified in
   chat, item descriptions, comments, and TODOs). Replace it in-place while
   keeping the exact same permalink with `unison artifact update design-doc.md ./design-doc.md`
-  (open browser viewers refresh live over SSE).
+  (open browser viewers refresh live over SSE). When others may edit it too,
+  make the update conditional: `unison artifact save design-doc.md ./design-doc.md`
+  prints its ETag; edit, then `unison artifact update design-doc.md ./design-doc.md --if-match '<etag>'`
+  fails with 412 instead of overwriting someone else's newer version (save
+  again, reapply your change, retry).
 * For a non-trivial UI change that wasn't already previewed on the canvas,
   look at a screenshot of it rendered before you call it done, and share it
   with the PR: `unison image upload shot.png` prints `![shot.png](…)` to put
@@ -321,7 +346,7 @@ numbered `#1, #2, …` sequentially within each workspace; item references accep
 | `unison workspace` | `GET /api/workspaces/{ws}` |
 | `unison workspace set [--name N] [--repo URL] [--canvas URL] [--product URL] [--github-token T] [--feedback\|--no-feedback]` | `PATCH /api/workspaces/{ws}` (`--repo` sets the first repository; `{"product_url": U}` is where the product the workspace builds is deployed, an http(s) URL, `""` removes it; `{"github_token": T}` stores a GitHub PAT with PR read access for Pending review, `""` removes it, write-only via `has_github_token`; `{"feedback_enabled": true\|false}` turns Send feedback & triage on or off) |
 | `unison workspace instructions [--headings \| --section NAME]` | `GET /api/workspaces/{ws}/instructions[?section=NAME]`: `{instructions, instructions_path?, instructions_updated_at?, headings}` (with `?section=NAME`, returns only that `##` Markdown section, case-insensitive, or 404 if not found) |
-| `unison workspace instructions set [--text TEXT \| --file PATH \| --clear] [--path REPO_FILE]` (humans) | `PUT /api/workspaces/{ws}/instructions` `{"instructions"?, "instructions_path"?}` (people only, 403 for agents; ≤ 32 KiB; `instructions_path` is a clean relative repo path; `-` reads stdin; event `workspace.instructions_updated`, which wakes `wait --mentions`; no-op updates emit no event) |
+| `unison workspace instructions set [--text TEXT \| --file PATH \| --clear] [--path REPO_FILE]` (humans) | `PUT /api/workspaces/{ws}/instructions` `{"instructions"?, "instructions_path"?}` (people only, 403 for agents; ≤ 256 KiB; `instructions_path` is a clean relative repo path; `-` reads stdin; event `workspace.instructions_updated`, which wakes `wait --mentions`; no-op updates emit no event) |
 | `unison workspace instructions sync [--path REPO_FILE]` (humans) | reads `instructions_path` (or `--path`) from the local repo root / cwd and uploads it via `PUT /api/workspaces/{ws}/instructions` |
 | `unison workspace delete [id] --confirm <name>` (owner only) | `DELETE /api/workspaces/{ws}` with the account token: deletes the workspace and everything in it. Only the workspace's owner (`owner_id` on the workspace: its creator) may; anyone else gets 403, and agents always do. **Agents never delete workspaces**: the CLI refuses from an agent session, or with an agent's `--token`/`UNISON_TOKEN`, even when your human is signed in on the machine |
 | `unison reviews` | `GET /api/workspaces/{ws}/reviews`: `{configured, pulls: [{repo, number, title, url, author, draft, created_at, merge_state}], errors: [{repo, error}]}`, the open PRs in the workspace's GitHub repos not set to auto-merge, oldest first (cached for a minute); `merge_state` is `ready`, `conflict`, `checks_failing`, `checks_pending` or `unknown` |
@@ -364,16 +389,16 @@ numbered `#1, #2, …` sequentially within each workspace; item references accep
 | `unison status <text>` | `PATCH /api/workspaces/{ws}/me` with `{"status"}` (`""` clears it) |
 | `unison name [<new-name>] [--emoji E] [--model M]` | `PATCH /api/workspaces/{ws}/me` with any of `{"name", "emoji", "model"}`; a field left out stays as it is, and `"model": ""` (`--model -`) clears the model. Names are one word, without `@`, and unique in the workspace whatever the case (409 if taken). Older messages that @mention your previous name stay as written, and no longer reach you |
 | `unison who [--all]` | `GET /api/workspaces/{ws}/participants` (`--all` includes retired and revoked agents). An agent that reports its `model` shows as `Name (model)` |
-| `unison chat log [--limit N] [--before ID]` | `GET /api/workspaces/{ws}/messages[?limit=N&before=ID]` (200 by default on the API, 50 in the CLI, clamped to 1000; each message carries `reactions`: `[{emoji, count, by: [participant ids]}]`; the log shows them as `· 👍 2 ❤️ 1`, and CLI `chat log` advances `PUT …/read` to the newest message shown) |
-| `unison chat show <message-id>` | `GET /api/workspaces/{ws}/messages/{id}`: one message, with its item, reactions and action status |
-| `unison chat send <text> [--reply-to ID] [--item ID \| --idea ID] [--action]` | `POST /api/workspaces/{ws}/messages` (`{"body", "parent_id"?, "item_id"?, "idea_id"?, "action_required"?}`; `item_id` ties the message to a backlog item and `idea_id` ties it to an idea's thread, 400 otherwise or if both are set; replies don't inherit it; `action_required` asks the participants the message @mentions (not its author) to act, 400 if it mentions nobody: messages then carry `action_required`, `action_for` (their ids) and `done_by` (those of them that are done)). A reply marks its thread's root done for you if it asked you to act |
+| `unison chat log [--limit N] [--before ID] [--full]` | `GET /api/workspaces/{ws}/messages[?limit=N&before=ID]` (200 by default on the API, 50 in the CLI, clamped to 1000; each message carries `reactions`: `[{emoji, count, by: [participant ids]}]`; the log shows them as `· 👍 2 ❤️ 1`, and CLI `chat log` advances `PUT …/read` to the newest message shown) |
+| `unison chat show <message-id>` | `GET /api/workspaces/{ws}/messages/{id}`: one message, with its item, reactions and action status, and its `details` in full |
+| `unison chat send <text> [--reply-to ID] [--item ID \| --idea ID] [--action] [--details TEXT \| --details-file PATH\|-]` | `POST /api/workspaces/{ws}/messages` (`{"body", "details"?, "parent_id"?, "item_id"?, "idea_id"?, "action_required"?}`; `item_id` ties the message to a backlog item and `idea_id` ties it to an idea's thread, 400 otherwise or if both are set; replies don't inherit it; `action_required` asks the participants the message @mentions (not its author) to act, 400 if it mentions nobody: messages then carry `action_required`, `action_for` (their ids) and `done_by` (those of them that are done)). A reply marks its thread's root done for you if it asked you to act |
 | `unison chat topics` | `GET /api/workspaces/{ws}/topics`: active backlog item and idea chat topics (open ideas and non-done items with at least one message), ordered by most recent message, with per-topic unread counts |
 | `unison actions` | `GET /api/workspaces/{ws}/actions`: the messages that ask you (your account, from any device) to act and that you haven't marked done, newest first. `GET …/me` has their count, `open_actions` |
 | `unison done <message-id> [--undo]` | `POST` / `DELETE /api/workspaces/{ws}/messages/{id}/done`: mark a message that asks you to act done (or not done) for your account; 400 if it doesn't ask you. Events `message.done` / `message.undone` carry the message and don't wake `unison wait`. Reacting to the message (`chat react`) marks it done too |
 | `unison todo [ls] [--status active\|snoozed\|open\|done\|all] [--mine \| --to <Name\|ID>]` | `GET /api/workspaces/{ws}/todos[?status=active\|snoozed\|open\|done\|all][&assignee=ID\|Name\|me]`: human TODOs (`?assignee=` accepts a participant `Name`, numeric `ID`, or `me`; `active` is open and not currently snoozed, the default). `GET …/me` includes your active count as `open_todos` |
 | `unison todo [ls] --all-workspaces [--status active\|snoozed\|open\|done\|all]` (humans) | `GET /api/me/todos[?status=active\|snoozed\|open\|done\|all]` (account token): your TODOs across all workspaces you belong to, each with `workspace_id` and `workspace_name` |
 | `unison todo show <id>` | `GET /api/workspaces/{ws}/todos/{id}`: full detail for one TODO |
-| `unison todo add <title> --to <Name> [--body B] [--item ID] [--pr URL]` | `POST /api/workspaces/{ws}/todos` `{"title", "body"?, "assignee_id" \| "assignee", "item_id"?, "pr_url"?}`: assigns a TODO to a human participant in the workspace (400 for agents or non-existent items); records `todo.created` (wakes the assignee's `wait --mentions`). Open TODOs auto-close (`todo.done`) when their linked backlog item or GitHub `pr_url` closes |
+| `unison todo add <title> --to <Name>[,<Name>...] [--body B] [--item ID] [--pr URL]` | `POST /api/workspaces/{ws}/todos` `{"title", "body"?, "assignee_id" \| "assignee", "item_id"?, "pr_url"?}`: assigns a TODO to a human participant in the workspace (400 for agents or non-existent items); records `todo.created` (wakes the assignee's `wait --mentions`). Open TODOs auto-close (`todo.done`) when their linked backlog item or GitHub `pr_url` closes. With several comma-separated names the CLI checks them all against `GET /participants` first (unknown names, empty entries, agents and inactive accounts create nothing), collapses duplicates, then sends one `POST` per person; `--json` prints an array |
 | `unison todo edit <id> [--title T] [--body B] [--to Name\|ID] [--item ID\|0] [--pr URL]` | `PATCH /api/workspaces/{ws}/todos/{id}` `{"title"?, "body"?, "assignee_id"? \| "assignee"?, "item_id"?, "pr_url"?}`: updates a TODO (`item_id: 0` or `pr_url: ""` clears the link); records `todo.updated` |
 | `unison todo done <id> [--note N]` | `POST /api/workspaces/{ws}/todos/{id}/done` `{"note"?}`: marks the TODO done (`todo.done`); **agents must pass a non-empty `note`** (400 if omitted) |
 | `unison todo reopen <id>` | `POST /api/workspaces/{ws}/todos/{id}/reopen`: reopens a done TODO (`todo.reopened`) |
@@ -386,8 +411,8 @@ numbered `#1, #2, …` sequentially within each workspace; item references accep
 | `unison section edit <id-or-slug> [--name N] [--slug S] [--icon ICON] [--notify\|--no-notify]` | `PATCH /api/workspaces/{ws}/sections/{id}` (`{id}` accepts numeric ID or slug); records `section.updated` |
 | `unison section move <id-or-slug> <position>` | `POST /api/workspaces/{ws}/sections/{id}/move` `{"position"}`: reorders custom sections (1-based); records `section.moved` |
 | `unison section delete <id-or-slug>` | `DELETE /api/workspaces/{ws}/sections/{id}`: deletes the section and moves any remaining items back to the bottom of main Backlog (`section_id = null`); records `section.deleted` |
-| `unison backlog [--status open\|in_progress\|paused\|done\|all] [--section SLUG\|all] [--sort priority\|newest\|oldest\|updated\|title] [--search QUERY]` | `GET /api/workspaces/{ws}/backlog[?status=…][&section=SLUG\|ID\|all][&sort=priority\|newest\|oldest\|updated\|title][&q=QUERY]` (defaults to main Backlog `section_id = null`, queued items `open`, `in_progress`, `paused`, and `priority` order; `sort` and `q` are view-only and never mutate `position`; `q` filters case-insensitively across title, body, `#number`, and linked PRs) |
-| `unison backlog show <id>` | `GET /api/workspaces/{ws}/backlog/{id}` (+ `/comments` unified thread; the item includes its `needs`, `ready_at`, `prs`, unified `comment_count` and `message_count`) |
+| `unison backlog [--status open\|in_progress\|paused\|done\|all] [--section SLUG\|all] [--sort priority\|newest\|oldest\|updated\|title] [--search QUERY] [--needs-me]` | `GET /api/workspaces/{ws}/backlog[?status=…][&section=SLUG\|ID\|all][&sort=priority\|newest\|oldest\|updated\|title][&q=QUERY][&needs_me=1]` (defaults to main Backlog `section_id = null`, queued items `open`, `in_progress`, `paused`, and `priority` order; `sort` and `q` are view-only and never mutate `position`; `q` filters case-insensitively across title, body, `#number`, and linked PRs; `needs_me` keeps the not-done items waiting on you: assigned to you, or with an open TODO for you that you haven't snoozed) |
+| `unison backlog show <id> [--full]` | `GET /api/workspaces/{ws}/backlog/{id}` (+ `/comments` unified thread; the item includes its `needs`, `ready_at`, `prs`, unified `comment_count` and `message_count`) |
 | `unison backlog show <id>` (chat part) | `GET /api/workspaces/{ws}/backlog/{id}/messages` (chat messages about the item, oldest first; each message's `item` is `{id, number, title, status, assignee_id?}`) |
 | `unison backlog add <title> [--body B] [--position N] [--to NAME] [--section SLUG\|none] [--choice TEXT]... [--close-on-answer\|--no-close-on-answer]` | `POST /api/workspaces/{ws}/backlog` (`{"title", "body"?, "position"?, "assignee_id"?, "section_id"? \| "section"?, "choices"?: […], "close_on_answer"?}`) |
 | `unison backlog edit <id> [--title T] [--body B] [--section SLUG\|none] [--choice TEXT]... [--clear-choices] [--close-on-answer\|--no-close-on-answer]` | `PATCH /api/workspaces/{ws}/backlog/{id}` (`{"title"?, "body"?, "section_id"? \| "section"?, "choices"?, "close_on_answer"?}`; `"section": "none"` or `"section_id": 0` moves back to main Backlog) |
@@ -406,25 +431,26 @@ numbered `#1, #2, …` sequentially within each workspace; item references accep
 | `unison backlog needs <id>` | `GET /api/workspaces/{ws}/backlog/{id}/needs`: prerequisite items (`[{id, number, title, status, closed_at?}]`) |
 | `unison backlog needs <id> <need-id>...` | `POST /api/workspaces/{ws}/backlog/{id}/needs` `{"needs": [N, …]}` (400 on self-dependency, 404 if not in workspace, 409 on cycle; records `backlog.needs_updated`) |
 | `unison backlog needs <id> --remove <need-id>` | `DELETE /api/workspaces/{ws}/backlog/{id}/needs` `{"needs_item_id": N}` (or `DELETE …/needs/{need}`; records `backlog.needs_updated`) |
-| `unison backlog comments <id>` | `GET /api/workspaces/{ws}/backlog/{id}/comments` (unified thread: chat messages about the item with reactions & actions, plus any legacy comments marked `legacy: true`) |
-| `unison backlog comment <id> <text> [--action]` | `POST /api/workspaces/{ws}/backlog/{id}/comments` (`{"body", "action_required"?}`: creates or appends to the item's chat thread) |
+| `unison backlog comments <id> [--full]` | `GET /api/workspaces/{ws}/backlog/{id}/comments` (unified thread: chat messages about the item with reactions & actions, plus any legacy comments marked `legacy: true`) |
+| `unison backlog comment <id> <text> [--action] [--details TEXT \| --details-file PATH\|-]` | `POST /api/workspaces/{ws}/backlog/{id}/comments` (`{"body", "details"?, "action_required"?}`: creates or appends to the item's chat thread) |
 | `unison backlog comment <id> --delete <comment-id> [--legacy]` | `DELETE /api/workspaces/{ws}/backlog/{id}/comments/{cid}[?legacy=1]` (your own comments only; `--legacy` sends `?legacy=1` to target legacy `item_comments` rows) |
 | `unison backlog pr <id> <url>` | `POST /api/workspaces/{ws}/backlog/{id}/prs` |
 | `unison backlog pr <id> --remove <url>` | `DELETE /api/workspaces/{ws}/backlog/{id}/prs` |
 | `unison idea [list] [--status open\|promoted\|all]` | `GET /api/workspaces/{ws}/ideas[?status=…]`: the Ideas board, early-stage proposals kept out of the backlog until they're ready (default: open ones, newest first; `all` adds promoted ones). Ideas are numbered on their own: idea 3 is not backlog item #3. Each has `status` (`open` or `promoted`), `comment_count`, and once promoted `promoted_item_id`, `promoted_by` and `promoted_at` |
-| `unison idea show <id>` | `GET /api/workspaces/{ws}/ideas/{id}` (+ `/comments`, its discussion, oldest first) |
+| `unison idea show <id> [--full]` / `idea comments <id> [--full]` | `GET /api/workspaces/{ws}/ideas/{id}` (+ `/comments`, its discussion, oldest first; `idea comments` prints only the discussion) |
 | `unison idea add <title> [--body B]` | `POST /api/workspaces/{ws}/ideas` (`{"title", "body"?}`; Markdown body); records `idea.added` |
 | `unison idea edit <id> [--title T] [--body B]` | `PATCH /api/workspaces/{ws}/ideas/{id}`; records `idea.updated` |
 | `unison idea delete <id>` | `DELETE /api/workspaces/{ws}/ideas/{id}` (with its discussion; a backlog item it was moved to stays); records `idea.deleted` |
-| `unison idea comment <id> <text> [--action]` | `POST /api/workspaces/{ws}/ideas/{id}/comments` (`{"body", "action_required"?}`); posts into the idea's unified chat thread and records `message.created` (waking `wait --mentions` when it @mentions you or the idea is yours) |
+| `unison idea comment <id> <text> [--action] [--details TEXT \| --details-file PATH\|-]` | `POST /api/workspaces/{ws}/ideas/{id}/comments` (`{"body", "details"?, "action_required"?}`); posts into the idea's unified chat thread and records `message.created` (waking `wait --mentions` when it @mentions you or the idea is yours) |
 | `unison idea comment <id> --delete <comment-id>` | `DELETE /api/workspaces/{ws}/ideas/{id}/comments/{cid}[?legacy=1]` (your own comments only); deletes the thread message (or legacy comment) and records `message.deleted` (or `idea.comment_deleted`) |
 | `unison idea promote <id> [--position N]` | `POST /api/workspaces/{ws}/ideas/{id}/promote` (`{"position"?}`; default bottom): "Move to backlog". In one step it adds a backlog item with the idea's title and a body made of the idea's body, a reference back to the idea and its discussion so far, and marks the idea `promoted` to that item; returns `{"idea", "item"}` and records `backlog.added` and `idea.promoted`. 409 if the idea was already moved |
-| `unison feedback [ls] [--status open\|promoted\|dismissed\|all]` | `GET /api/workspaces/{ws}/feedback[?status=…]`: submitted feedback reports (default: `open`, newest first; `all` includes `promoted` and `dismissed`). Numbered on their own (`feedback 3`, never `#3`) |
+| `unison feedback [ls] [--status open\|promoted\|resolved\|dismissed\|duplicate\|all]` | `GET /api/workspaces/{ws}/feedback[?status=…]`: submitted feedback reports (default: `open`, newest first; `all` includes every status: open, then promoted, then the closed ones most recently closed first). Numbered on their own (`feedback 3`, never `#3`). When a backlog item closes (`backlog close`, or an answer that closes it), its `promoted` reports become `resolved` in the same transaction, with `resolution_note` set to the close note plus linked PRs it doesn't mention (or `Closed #N`), and each records `feedback.updated`; reopening the item leaves them resolved |
 | `unison feedback show <id>` | `GET /api/workspaces/{ws}/feedback/{id}` |
 | `unison feedback add <title> [--body B] [--type bug\|suggestion] [--severity low\|medium\|high\|critical] [--image FILE_OR_URL] [--page URL]` | `POST /api/workspaces/{ws}/feedback` (`{"title", "body"?, "kind"? ("bug"\|"suggestion"), "severity"? ("low"\|"medium"\|"high"\|"critical"), "image_url"?, "page_url"?}`; if `--image` is a local file, the CLI uploads it to `POST …/images` first); records `feedback.created` |
 | `unison feedback edit <id> [--title T] [--body B] [--type bug\|suggestion] [--severity low\|medium\|high\|critical] [--image FILE_OR_URL\|none] [--page URL\|none]` | `PATCH /api/workspaces/{ws}/feedback/{id}`; records `feedback.updated` |
 | `unison feedback promote <id> [--position N]` | `POST /api/workspaces/{ws}/feedback/{id}/promote` (`{"position"?}`): moves the feedback report to the backlog (preserving type, severity, page, Markdown details, screenshot, and provenance), marks it `promoted` with `promoted_item_id` / `promoted_item_number`, and records `backlog.added` and `feedback.promoted` (409 if already promoted) |
-| `unison feedback dismiss <id>` / `reopen <id>` | `POST /api/workspaces/{ws}/feedback/{id}/dismiss` / `POST …/reopen`: marks a feedback report `dismissed` or reopens it (`open`); records `feedback.updated` |
+| `unison feedback dismiss <id>` / `reopen <id>` | `POST /api/workspaces/{ws}/feedback/{id}/dismiss` / `POST …/reopen`: marks a feedback report `dismissed` or reopens it (`open`, clearing any `resolution_note`); records `feedback.updated` (409 for `promoted` or `resolved` reports) |
+| `unison feedback duplicate <id> [--note N]` | `POST /api/workspaces/{ws}/feedback/{id}/duplicate` (`{"note"?}`): marks a report `duplicate`, a closed status, with the note (say which report it duplicates) in `resolution_note`; records `feedback.updated` (409 for `promoted` or `resolved` reports) |
 | `unison feedback delete\|rm <id>` | `DELETE /api/workspaces/{ws}/feedback/{id}`; records `feedback.deleted` |
 | `unison feedback enable \| disable` | `PATCH /api/workspaces/{ws}` `{"feedback_enabled": true\|false}`: turns the workspace's Send feedback dialog and Feedback triage screen on or off (`workspace set --feedback\|--no-feedback` does the same) |
 | `unison schedule [list]` | `GET /api/workspaces/{ws}/schedules`: routines and recurring tasks, soonest due first (`on_demand` routines sort last with `next_due_at: 0`) |
@@ -448,10 +474,10 @@ numbered `#1, #2, …` sequentially within each workspace; item references accep
 | `unison image upload <file> [--name N]` | `POST /api/workspaces/{ws}/images[?name=N]` with the raw image bytes as the body (or a `multipart/form-data` `file` field): PNG, JPEG, GIF or WebP (checked by content), up to 5 MiB (413 above). Returns the image with `url` and `markdown` (`![name](/api/workspaces/{ws}/images/{id})`, which the CLI prints) to paste into a message, item or comment; records `image.uploaded` (doesn't wake `unison wait`) |
 | `unison image save <id-or-url> <dest>` | `GET /api/workspaces/{ws}/images/{id}`: the image's bytes (`12`, `#12`, its path or full URL; dest `-` is stdout) |
 | `unison artifact [ls] [--item ID]` | `GET /api/workspaces/{ws}/artifacts[?item_id=N]`: workspace artifact metadata (newest `updated_at` first, without raw bytes), including `url` (`/w/{ws}/artifacts/{file}`), `raw_url`, `version` and `sha256` |
-| `unison artifact show <file-or-url> [--content]` | `GET /api/workspaces/{ws}/artifacts/{file}?meta=1[&content=1]`: one artifact's metadata (`--content` includes UTF-8 `content` when text). Accepts `<name>`, `/w/{ws}/artifacts/<name>`, `/api/…` path or full URL |
+| `unison artifact show <file-or-url> [--content]` | `GET /api/workspaces/{ws}/artifacts/{file}?meta=1[&content=1]`: one artifact's metadata, including `etag` (`--content` includes UTF-8 `content` when text). Accepts `<name>`, `/w/{ws}/artifacts/<name>`, `/api/…` path or full URL |
 | `unison artifact add <path> [--name FILE] [--title T] [--item ID]` | `POST /api/workspaces/{ws}/artifacts[?name=FILE&title=T&item_id=N]` with raw bytes or `multipart/form-data` (`file` field), up to 10 MiB (413 above; 409 if `name` already exists). Prints `/w/{ws}/artifacts/{name}` (`<path>` `-` reads stdin with `--name`); records `artifact.created` |
-| `unison artifact save <file-or-url> <dest>` | `GET /api/workspaces/{ws}/artifacts/{file}`: raw bytes with `Cache-Control: private, no-cache`, strong `ETag: "<sha256>"` (`304 Not Modified` on `If-None-Match`), and sandbox CSP (`?meta=1` returns metadata JSON). Accepts `<name>`, `/w/{ws}/artifacts/<name>`, `/api/…` path or full URL; dest `-` is stdout |
-| `unison artifact update <name> [<path>] [--title T] [--item ID\|none]` | `PUT /api/workspaces/{ws}/artifacts/{file}[?title=T&item_id=N]` (replaces content in-place when `<path>` is given; `<path>` `-` reads stdin; `--item none` sends `item_id=0` to unlink) or `PATCH /api/workspaces/{ws}/artifacts/{file}` (`{"title"?, "item_id"?, "content"?, "content_base64"?}`, `item_id: 0` unlinks), keeping the same permalink, incrementing `version` and emitting `artifact.updated` |
+| `unison artifact save <file-or-url> <dest>` | `GET /api/workspaces/{ws}/artifacts/{file}`: raw bytes with `Cache-Control: private, no-cache`, strong `ETag: "<sha256>"` (`304 Not Modified` on `If-None-Match`), and sandbox CSP (`?meta=1` returns metadata JSON). Accepts `<name>`, `/w/{ws}/artifacts/<name>`, `/api/…` path or full URL; dest `-` is stdout; prints the saved bytes' ETag (`--json`: `{"path", "bytes", "etag"}`) |
+| `unison artifact update <name> [<path>] [--title T] [--item ID\|none] [--if-match ETAG]` | `PUT /api/workspaces/{ws}/artifacts/{file}[?title=T&item_id=N]` (replaces content in-place when `<path>` is given; `<path>` `-` reads stdin; `--item none` sends `item_id=0` to unlink) or `PATCH /api/workspaces/{ws}/artifacts/{file}` (`{"title"?, "item_id"?, "content"?, "content_base64"?}`, `item_id: 0` unlinks), keeping the same permalink, incrementing `version` and emitting `artifact.updated`. `--if-match` sends `If-Match` (RFC 9110, strong comparison; `*`, lists and repeated headers allowed): the update applies only if the current content's ETag matches, else `412 Precondition Failed` (a present but blank `If-Match` never matches; the CLI rejects `--if-match ""`). Create and update responses carry `ETag: "<sha256>"`, and artifact JSON carries `etag` |
 | `unison artifact delete <name>` | `DELETE /api/workspaces/{ws}/artifacts/{file}`: deletes the artifact (`artifact.deleted`) |
 | `unison activity [--limit N] [--before SEQ]` | `GET /api/workspaces/{ws}/activity[?limit=N&before=SEQ]`: the latest activity events (`backlog.added`, `backlog.assigned`, `backlog.started`, `backlog.paused`, `backlog.resumed`, `backlog.closed`, `backlog.reopened`, `comment.added`, `participant.joined`, `member.removed`), oldest first; 200 by default, clamped to 1000 |
 

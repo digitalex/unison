@@ -8,8 +8,8 @@ import { Input, Textarea } from "../ui/Input.jsx";
 // Maximum rune/char count inlined directly in the agent doorway.
 export const INSTRUCTIONS_INLINE_LIMIT = 1200;
 
-// Maximum UTF-8 byte size accepted by the server (32 KiB).
-export const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
+// Maximum UTF-8 byte size accepted by the server (256 KiB).
+export const INSTRUCTIONS_MAX_BYTES = 256 * 1024;
 
 const STARTER_SNIPPETS = [
   {

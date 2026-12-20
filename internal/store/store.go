@@ -38,6 +38,9 @@ var (
 	// ErrForbidden is returned when the actor may not perform an operation
 	// (e.g. deleting someone else's comment).
 	ErrForbidden = errors.New("forbidden")
+	// ErrPreconditionFailed is returned when a conditional write's
+	// precondition (an artifact update's If-Match) does not hold.
+	ErrPreconditionFailed = errors.New("precondition failed")
 	// ErrRevoked is returned by Authenticate for a valid token that no longer
 	// works: an agent credential idle past its expiry, or whose sponsor left.
 	ErrRevoked = errors.New("credential no longer valid")
@@ -134,7 +137,10 @@ type Message struct {
 	AuthorID    int64  `json:"author_id"`
 	ParentID    *int64 `json:"parent_id,omitempty"`
 	Body        string `json:"body"`
-	CreatedAt   int64  `json:"created_at"`
+	// Details is optional supporting material (Markdown: logs, diffs,
+	// tables), shown folded under the short body (#473).
+	Details   string `json:"details,omitempty"`
+	CreatedAt int64  `json:"created_at"`
 	// ItemID ties the message to a backlog item of the same workspace (a
 	// status update about it, say); Item summarizes that item.
 	ItemID     *int64       `json:"item_id,omitempty"`
@@ -162,6 +168,7 @@ type Message struct {
 // @mentions to act (ActionRequired); all optional but the body.
 type NewMessage struct {
 	Body           string
+	Details        string
 	ParentID       *int64
 	ItemID         *int64
 	IdeaID         *int64
@@ -1084,7 +1091,7 @@ func (s *Store) UpdateParticipant(ctx context.Context, p *Participant, patch Par
 // ---- Chat ----
 
 // selectMessages selects messages (alias m) with the item and/or idea each is about.
-const selectMessages = `SELECT m.id, m.workspace_id, m.author_id, m.parent_id, m.body, m.created_at,
+const selectMessages = `SELECT m.id, m.workspace_id, m.author_id, m.parent_id, m.body, m.details, m.created_at,
 	m.item_id, COALESCE(i.number, m.item_id) AS item_number, i.title AS item_title, i.status AS item_status, i.assignee_id,
 	m.idea_id, d.title AS idea_title, d.status AS idea_status, d.created_by AS idea_created_by
 	FROM messages m LEFT JOIN items i ON i.id = m.item_id LEFT JOIN ideas d ON d.id = m.idea_id`
@@ -1093,7 +1100,7 @@ func scanMessage(row interface{ Scan(...any) error }) (*Message, error) {
 	var m Message
 	var parent, item, itemNum, assignee, idea, ideaCreatedBy sql.NullInt64
 	var title, status, ideaTitle, ideaStatus sql.NullString
-	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.AuthorID, &parent, &m.Body, &m.CreatedAt,
+	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.AuthorID, &parent, &m.Body, &m.Details, &m.CreatedAt,
 		&item, &itemNum, &title, &status, &assignee,
 		&idea, &ideaTitle, &ideaStatus, &ideaCreatedBy); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1149,7 +1156,7 @@ func (s *Store) PostMessage(ctx context.Context, author *Participant, body strin
 // says what it is about. A reply marks its thread's root done for the
 // author's account, if the root asked them to act.
 func (s *Store) Post(ctx context.Context, author *Participant, msg NewMessage) (*Message, []Event, error) {
-	body, parentID, itemID, ideaID := strings.TrimSpace(msg.Body), msg.ParentID, msg.ItemID, msg.IdeaID
+	body, details, parentID, itemID, ideaID := strings.TrimSpace(msg.Body), strings.TrimSpace(msg.Details), msg.ParentID, msg.ItemID, msg.IdeaID
 	if body == "" {
 		return nil, nil, fmt.Errorf("%w: message body is required", ErrInvalid)
 	}
@@ -1204,8 +1211,8 @@ func (s *Store) Post(ctx context.Context, author *Participant, msg NewMessage) (
 				}
 			}
 		}
-		id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, created_at, item_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?)`, "id",
-			author.WorkspaceID, author.ID, parentID, body, log.now, resolvedItemID, resolvedIdeaID)
+		id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, details, created_at, item_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, "id",
+			author.WorkspaceID, author.ID, parentID, body, details, log.now, resolvedItemID, resolvedIdeaID)
 		if err != nil {
 			return err
 		}
@@ -1215,6 +1222,7 @@ func (s *Store) Post(ctx context.Context, author *Participant, msg NewMessage) (
 			AuthorID:    author.ID,
 			ParentID:    parentID,
 			Body:        body,
+			Details:     details,
 			CreatedAt:   log.now,
 			ItemID:      resolvedItemID,
 			ItemNumber:  itemNumber,

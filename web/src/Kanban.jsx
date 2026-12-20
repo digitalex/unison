@@ -1,21 +1,29 @@
 import { Fragment, memo, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, GitPullRequest, GripVertical, MessageSquare, Plus } from "lucide-react";
 import { blockerLabel, blockerTitle, blockersOf, groupOf, itemNum, meta, name, prLabel } from "./backlogFormat.js";
+import { isPausedExpanded } from "./backlogPaused.js";
 import { isDoneRecurringExpanded, partitionDoneItems } from "./doneRecurring.js";
 import { RecurringMarker } from "./Recurring.jsx";
 import Button from "./ui/Button.jsx";
+import WaitingChip from "./WaitingChip.jsx";
 
 // The backlog as a board (#293): Backlog (open), In progress and Done
 // columns of cards. The same items and actions as the list: cards open the
 // item dialog, open cards can be claimed, and queued cards reorder within
-// their column (the list's useReorder, passed in as reorder). Done shows the
-// last DONE_RECENT closed regular items unless expanded, followed by a
-// collapsible Done (recurring) sub-section for grouped routine runs (#415).
+// their column (the list's useReorder, passed in as reorder). Paused items
+// sit in a collapsible Paused sub-section at the top of Backlog (#468), and
+// reorder among themselves there. Done shows the last DONE_RECENT closed
+// regular items unless expanded, followed by a collapsible Done (recurring)
+// sub-section for grouped routine runs (#415).
 const DONE_RECENT = 10;
+const EMPTY_WAITING = new Map();
 
-export default function Kanban({ groups, done, sort = "priority", pending, sectionLabel = "Backlog", isFiltering = false, participants, me, repos, run, reorder, canReorder = true, hintId, created, onOpen, onAdd }) {
+export default function Kanban({ groups, done, sort = "priority", pending, sectionLabel = "Backlog", isFiltering = false, participants, me, repos, run, reorder, canReorder = true, hintId, created, waiting = EMPTY_WAITING, onOpen, onAdd }) {
   const [allDone, setAllDone] = useState(false);
   const [recurringOpen, setRecurringOpen] = useState(false);
+  const [pausedOpen, setPausedOpen] = useState(false);
+  const paused = groups.paused || [];
+  const pausedExpanded = isPausedExpanded(pausedOpen, isFiltering);
   const [expandedSchedules, setExpandedSchedules] = useState({});
   const { regularDone, recurringDone, recurringGroups } = useMemo(() => partitionDoneItems(done, sort), [done, sort]);
   const shownDone = isFiltering || allDone ? regularDone : regularDone.slice(0, DONE_RECENT);
@@ -32,8 +40,10 @@ export default function Kanban({ groups, done, sort = "priority", pending, secti
       participants={participants}
       me={me}
       repos={repos}
+      waitingTodos={waiting.get(it.id)}
       run={run}
       canReorder={canReorder}
+      group={status}
       dragClass={reorder.classesFor(it).join(" ")}
       lifted={reorder.isLifted(it)}
       onReorderPointerDown={reorder.pointerDown}
@@ -48,11 +58,26 @@ export default function Kanban({ groups, done, sort = "priority", pending, secti
   return (
     <div className="kanban">
       <Column status="open" label={sectionLabel} count={groups.open.length} add={!isFiltering ? <AddCard onAdd={onAdd} /> : null}>
+        {paused.length > 0 && (
+          <div className={groups.open.length > 0 || pending.length > 0 ? "kanban-paused has-next" : "kanban-paused"}>
+            <button
+              type="button"
+              className="kanban-paused-head"
+              aria-expanded={pausedExpanded}
+              onClick={() => setPausedOpen((v) => !v)}
+            >
+              {pausedExpanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+              <span>Paused</span>
+              <span className="count">{paused.length}</span>
+            </button>
+            {pausedExpanded && <div className="kanban-paused-list">{cards("paused", paused)}</div>}
+          </div>
+        )}
         {cards("open", groups.open)}
         {pending.map((x) => (
           <PendingCard key={x.id} title={x.title} assigneeId={x.assignee_id} participants={participants} />
         ))}
-        {groups.open.length === 0 && pending.length === 0 && (
+        {groups.open.length === 0 && pending.length === 0 && paused.length === 0 && (
           <p className="kanban-empty">{isFiltering ? "No matching items." : "Nothing queued."}</p>
         )}
       </Column>
@@ -210,8 +235,10 @@ const KanbanCard = memo(function KanbanCard({
   participants,
   me,
   repos,
+  waitingTodos,
   run,
   canReorder = true,
+  group,
   dragClass,
   extraClass,
   lifted,
@@ -243,7 +270,7 @@ const KanbanCard = memo(function KanbanCard({
       id={`item-${item.id}`}
       data-id={item.id}
       data-status={item.status}
-      data-group={groupOf(item)}
+      data-group={group || groupOf(item)}
       onClick={open}
       onPointerDown={canReorder ? (e) => onReorderPointerDown(e, item, false) : undefined}
     >
@@ -307,6 +334,7 @@ const KanbanCard = memo(function KanbanCard({
               {blockerLabel(blockers)}
             </span>
           )}
+          {queued && waitingTodos?.length > 0 && <WaitingChip todos={waitingTodos} participants={participants} meId={me?.id} />}
           {item.prs.map((pr) => (
             <a key={pr.id} className="chip pr-chip" href={pr.url} target="_blank" rel="noopener noreferrer" title={pr.url} onClick={(e) => e.stopPropagation()}>
               <GitPullRequest aria-hidden="true" />

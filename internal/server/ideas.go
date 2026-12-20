@@ -92,12 +92,13 @@ func (s *Server) addIdeaComment(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	var req struct {
 		Body           string `json:"body"`
+		Details        string `json:"details"`
 		ActionRequired bool   `json:"action_required"`
 	}
 	if !ok || !decode(w, r, &req) {
 		return
 	}
-	m, evs, err := s.store.PostIdeaComment(r.Context(), actor(r), id, req.Body, req.ActionRequired)
+	m, evs, err := s.store.PostIdeaCommentDetails(r.Context(), actor(r), id, req.Body, req.Details, req.ActionRequired)
 	if err == nil {
 		s.track(eventMessagePosted, participantActor(actor(r)))
 	}

@@ -1,9 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, CheckSquare, CircleAlert, Ellipsis, GitPullRequest, MessagesSquare, Pencil, Plus, Trash2, X } from "lucide-react";
 import { ArtifactTypeIcon, UploadArtifactDialog, formatArtifactSize, withArtifact } from "./Artifacts.jsx";
 import { STATUS_LABELS, ago, blockerTitle, blockersOf, hoursLeft, itemNum, name, submitOnModEnter, useStableParticipants } from "./backlogFormat.js";
 import { ActionLine, REACTIONS, Reactions, withDone, withReaction } from "./Chat.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
+import MessageDetails from "./MessageDetails.jsx";
 import MessageFold from "./MessageFold.jsx";
 import { itemHref, itemLink, messageLink, spaLink, topicLink } from "./nav.js";
 import { assignableParticipants } from "./participants.js";
@@ -14,7 +15,8 @@ import Checkbox from "./ui/Checkbox.jsx";
 import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import Dialog from "./ui/Dialog.jsx";
 import Field from "./ui/Field.jsx";
-import { MentionProvider, MentionTextarea } from "./mentions.jsx";
+import { MentionProvider, MentionTextarea, useMentions } from "./mentions.jsx";
+import { prPlaceholder } from "./prRefs.js";
 import { Input, Select } from "./ui/Input.jsx";
 
 function ChoicesField({ choices, setChoices, closeOnAnswer, setCloseOnAnswer }) {
@@ -202,7 +204,7 @@ export function ItemDialog({ item, items = [], sections = [], messages = [], upd
         <EditForm item={item} sections={sections} path={path} run={run} onReloadMe={onReloadMe} onDone={() => setEditing(false)} />
       ) : (
         <>
-          <div className="item-description">{item.body ? <MemoMarkdown text={item.body} /> : <p className="muted">No description.</p>}</div>
+          <div className="item-description">{item.body ? <MemoMarkdown text={item.body} currentItemNumber={num} /> : <p className="muted">No description.</p>}</div>
           {item.choices?.length > 0 && (
             <DecisionCard item={item} path={path} participants={stableParticipants} run={run} onReloadMe={onReloadMe} />
           )}
@@ -614,6 +616,7 @@ function CloseForm({ path, run, onDone }) {
 }
 
 function PRList({ item, path, run }) {
+  const prExample = prPlaceholder(useMentions().prContext);
   const [url, setUrl] = useState("");
   // Not `required`: after a successful submit clears the field, it would
   // show as invalid.
@@ -647,7 +650,7 @@ function PRList({ item, path, run }) {
           aria-label="Pull request URL"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://github.com/owner/repo/pull/123"
+          placeholder={prExample}
         />
         <Button type="submit">Link PR</Button>
       </form>
@@ -779,6 +782,7 @@ function ItemTodos({ item, items, todos, setTodos, onReloadMe, participants, me,
 }
 
 function EditTodoDialog({ todo, humans = [], items = [], onClose, onSave }) {
+  const prExample = prPlaceholder(useMentions().prContext);
   const initialItemNum = useMemo(() => {
     if (!todo.item_id) return 0;
     const match = items.find((it) => it.id === todo.item_id || itemNum(it) === todo.item_number);
@@ -845,7 +849,7 @@ function EditTodoDialog({ todo, humans = [], items = [], onClose, onSave }) {
           </Select>
         </Field>
         <Field label="Linked GitHub PR URL (optional)">
-          <Input type="url" value={prUrl} onChange={(e) => setPrUrl(e.target.value)} placeholder="https://github.com/owner/repo/pull/123" />
+          <Input type="url" value={prUrl} onChange={(e) => setPrUrl(e.target.value)} placeholder={prExample} />
         </Field>
         <div className="actions-row dialog-actions">
           <span className="muted dialog-hint">⌘/Ctrl+Enter to save</span>
@@ -894,6 +898,7 @@ function mergeAddedEntries(fetched, addedMap) {
 
 const ThreadEntryRow = memo(function ThreadEntryRow({
   entry: m,
+  itemNumber,
   author,
   authorName,
   participants,
@@ -953,9 +958,10 @@ const ThreadEntryRow = memo(function ThreadEntryRow({
       </div>
       <div className="comment-body">
         <MessageFold text={m.body}>
-          <MemoMarkdown text={m.body} />
+          <MemoMarkdown text={m.body} currentItemNumber={itemNumber} />
         </MessageFold>
       </div>
+      <MessageDetails details={m.details} currentItemNumber={itemNumber} />
       {isChat && m.action_required && (
         <ActionLine message={m} participants={participants} me={me} asksMe={asksMe} needsMe={needsMe} onDone={(done) => onDone(m, done)} />
       )}
@@ -1012,6 +1018,8 @@ const ThreadEntryRow = memo(function ThreadEntryRow({
 // list or re-parses Markdown on every keystroke (#181).
 function ItemThreadComposer({ onSend, mentionPrefill, onMentionConsumed }) {
   const [text, setText] = useState("");
+  const [details, setDetails] = useState("");
+  const [detailsOpen, setDetailsOpen] = useState(false); // the "+ Details" drawer (#473)
   const [needsAction, setNeedsAction] = useState(false);
   const inputRef = useRef(null);
   const canAsk = /@\S/.test(text);
@@ -1032,12 +1040,17 @@ function ItemThreadComposer({ onSend, mentionPrefill, onMentionConsumed }) {
     e.preventDefault();
     if (!text.trim()) return;
     const sent = text;
+    const sentDetails = details;
     const ask = needsAction && canAsk;
     setText("");
+    setDetails("");
     setNeedsAction(false);
-    const ok = await onSend(sent, ask);
-    if (!ok) {
+    const ok = await onSend(sent, ask, sentDetails);
+    if (ok) {
+      setDetailsOpen(false);
+    } else {
       setText((t) => t || sent);
+      setDetails((d) => d || sentDetails);
       setNeedsAction(ask);
     }
   };
@@ -1051,7 +1064,26 @@ function ItemThreadComposer({ onSend, mentionPrefill, onMentionConsumed }) {
         onChange={(e) => setText(e.target.value)}
         placeholder="Add to thread…  @Name to mention, paste/drop images, ⌘/Ctrl+Enter to send"
       />
+      {detailsOpen && (
+        <MentionTextarea
+          rows={4}
+          aria-label="Details"
+          className="item-thread-details-input"
+          value={details}
+          onChange={(e) => setDetails(e.target.value)}
+          placeholder="Details: logs, diffs, tables… shown folded under the comment"
+        />
+      )}
       <div className="item-thread-composer-foot">
+        <button
+          type="button"
+          className={detailsOpen ? "chip details-toggle on" : "chip details-toggle"}
+          aria-expanded={detailsOpen}
+          title="Add supporting material, shown folded under the comment"
+          onClick={() => setDetailsOpen(!detailsOpen)}
+        >
+          {detailsOpen ? "− Details" : "+ Details"}
+        </button>
         {canAsk ? (
           <button
             type="button"
@@ -1133,17 +1165,20 @@ export function ItemThread({ item, path, kind = "item", title = "Thread", messag
   }, [entries, messages, item.id, item.promoted_item_id, kind]);
 
   const sendComment = useCallback(
-    async (sent, actionRequired) => {
+    async (sent, actionRequired, details = "") => {
       const temp = {
         id: `pending-${++seq.current}`,
         pending: true,
         author_id: me?.id,
         body: sent,
+        details,
         created_at: Date.now(),
         reactions: [],
       };
       setPending((list) => [...list, temp]);
-      const payload = actionRequired ? { body: sent, action_required: true } : { body: sent };
+      const payload = { body: sent };
+      if (actionRequired) payload.action_required = true;
+      if (details.trim()) payload.details = details;
       const m = await run("POST", `${path}/comments`, payload);
       setPending((list) => list.filter((x) => x !== temp));
       if (m) {
@@ -1223,6 +1258,19 @@ export function ItemThread({ item, path, kind = "item", title = "Thread", messag
 
   const confirmed = merged.filter((m) => !removing.includes(entryKey(m)));
   const shown = pending.length ? [...confirmed, ...pending] : confirmed;
+
+  // Once the thread has loaded, show its latest entries (#431): scroll the
+  // dialog to the bottom, unless a #comment-N link points into it.
+  const section = useRef(null);
+  const scrolled = useRef(false);
+  const loaded = entries !== null;
+  useLayoutEffect(() => {
+    if (scrolled.current || !loaded) return;
+    scrolled.current = true;
+    if (shown.length === 0 || /^#comment-\d+$/.test(window.location.hash)) return;
+    const body = section.current?.closest(".dialog-body");
+    if (body) body.scrollTop = body.scrollHeight;
+  }, [loaded, shown.length]);
   const rootMessage = confirmed.find((m) => !m.legacy && !m.parent_id) || confirmed.find((m) => !m.legacy) || null;
   const hasMixedLegacy = confirmed.some((m) => m.legacy) && confirmed.some((m) => !m.legacy);
   const openTopicKey =
@@ -1234,7 +1282,7 @@ export function ItemThread({ item, path, kind = "item", title = "Thread", messag
 
   return (
     <MentionProvider onMentionClick={insertMention}>
-      <section className="detail-section item-thread">
+      <section className="detail-section item-thread" ref={section}>
         <div className="item-thread-head">
           <h3>
             {title} {shown.length > 0 && <span className="muted">({shown.length})</span>}
@@ -1252,6 +1300,7 @@ export function ItemThread({ item, path, kind = "item", title = "Thread", messag
             <ThreadEntryRow
               key={entryKey(m)}
               entry={m}
+              itemNumber={itemNum(item)}
               author={participantById.get(m.author_id)}
               authorName={name(participants, m.author_id)}
               participants={participants}
@@ -1276,7 +1325,7 @@ export function ItemThread({ item, path, kind = "item", title = "Thread", messag
   );
 }
 
-const CommentRow = memo(function CommentRow({ comment: c, authorName, canDelete, onDelete }) {
+const CommentRow = memo(function CommentRow({ comment: c, itemNumber, authorName, canDelete, onDelete }) {
   return (
     <div className={c.pending ? "comment comment-pending" : "comment"} aria-busy={c.pending || undefined}>
       <div className="comment-head">
@@ -1298,8 +1347,9 @@ const CommentRow = memo(function CommentRow({ comment: c, authorName, canDelete,
         )}
       </div>
       <div className="comment-body">
-        <MemoMarkdown text={c.body} />
+        <MemoMarkdown text={c.body} currentItemNumber={itemNumber} />
       </div>
+      <MessageDetails details={c.details} currentItemNumber={itemNumber} />
     </div>
   );
 });
@@ -1406,6 +1456,7 @@ export function Comments({ item, path, participants, me, call, run, title = "Com
         <CommentRow
           key={c.id}
           comment={c}
+          itemNumber={itemNum(item)}
           authorName={name(participants, c.author_id)}
           canDelete={!c.pending && me?.id === c.author_id}
           onDelete={remove}

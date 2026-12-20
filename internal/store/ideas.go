@@ -48,6 +48,7 @@ type IdeaComment struct {
 	WorkspaceID string `json:"workspace_id"`
 	AuthorID    int64  `json:"author_id"`
 	Body        string `json:"body"`
+	Details     string `json:"details,omitempty"` // folded supporting material (#473)
 	CreatedAt   int64  `json:"created_at"`
 }
 
@@ -380,11 +381,11 @@ func promotedBody(t *tx, wsID string, d *Idea, comments []IdeaComment) (string, 
 
 // ---- Discussion (unified with chat threads, #423) ----
 
-const ideaCommentCols = `id, idea_id, workspace_id, author_id, body, created_at`
+const ideaCommentCols = `id, idea_id, workspace_id, author_id, body, details, created_at`
 
 func scanIdeaComment(row interface{ Scan(...any) error }) (*IdeaComment, error) {
 	var c IdeaComment
-	if err := row.Scan(&c.ID, &c.IdeaID, &c.WorkspaceID, &c.AuthorID, &c.Body, &c.CreatedAt); err != nil {
+	if err := row.Scan(&c.ID, &c.IdeaID, &c.WorkspaceID, &c.AuthorID, &c.Body, &c.Details, &c.CreatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -434,6 +435,7 @@ func (s *Store) ListIdeaComments(ctx context.Context, wsID string, ideaID int64)
 				WorkspaceID: c.WorkspaceID,
 				AuthorID:    c.AuthorID,
 				Body:        c.Body,
+				Details:     c.Details,
 				CreatedAt:   c.CreatedAt,
 				IdeaID:      &idCopy,
 				Idea:        aboutIdea,
@@ -480,12 +482,28 @@ func (s *Store) ListIdeaComments(ctx context.Context, wsID string, ideaID int64)
 // thread) and records message.created (#423). Promoted ideas can still be
 // discussed and stay linked to their backlog item's thread.
 func (s *Store) AddIdeaComment(ctx context.Context, actor *Participant, ideaID int64, body string) (*Message, []Event, error) {
-	return s.PostIdeaComment(ctx, actor, ideaID, body, false)
+	return s.postIdeaComment(ctx, actor, ideaID, body, "", false)
+}
+
+// AddIdeaCommentDetails is AddIdeaComment with details: supporting material
+// shown folded under the body (#473).
+func (s *Store) AddIdeaCommentDetails(ctx context.Context, actor *Participant, ideaID int64, body, details string) (*Message, []Event, error) {
+	return s.postIdeaComment(ctx, actor, ideaID, body, details, false)
 }
 
 // PostIdeaComment posts a comment on an idea into its unified chat thread,
 // optionally asking the @mentioned participants to act (#423).
 func (s *Store) PostIdeaComment(ctx context.Context, actor *Participant, ideaID int64, body string, actionRequired bool) (*Message, []Event, error) {
+	return s.postIdeaComment(ctx, actor, ideaID, body, "", actionRequired)
+}
+
+// PostIdeaCommentDetails is PostIdeaComment with details (#473).
+func (s *Store) PostIdeaCommentDetails(ctx context.Context, actor *Participant, ideaID int64, body, details string, actionRequired bool) (*Message, []Event, error) {
+	return s.postIdeaComment(ctx, actor, ideaID, body, details, actionRequired)
+}
+
+func (s *Store) postIdeaComment(ctx context.Context, actor *Participant, ideaID int64, body, details string, actionRequired bool) (*Message, []Event, error) {
+	details = strings.TrimSpace(details)
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, nil, fmt.Errorf("%w: comment body is required", ErrInvalid)
@@ -524,8 +542,8 @@ func (s *Store) PostIdeaComment(ctx context.Context, actor *Participant, ideaID 
 
 		idCopy := d.ID
 		aboutIdea := &MessageIdea{ID: d.ID, Title: d.Title, Status: d.Status, CreatedBy: d.CreatedBy}
-		id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, created_at, item_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?)`, "id",
-			actor.WorkspaceID, actor.ID, parentID, body, log.now, resolvedItemID, idCopy)
+		id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, details, created_at, item_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, "id",
+			actor.WorkspaceID, actor.ID, parentID, body, details, log.now, resolvedItemID, idCopy)
 		if err != nil {
 			return err
 		}
@@ -535,6 +553,7 @@ func (s *Store) PostIdeaComment(ctx context.Context, actor *Participant, ideaID 
 			AuthorID:    actor.ID,
 			ParentID:    parentID,
 			Body:        body,
+			Details:     details,
 			CreatedAt:   log.now,
 			ItemID:      resolvedItemID,
 			ItemNumber:  itemNum,

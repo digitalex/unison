@@ -3,6 +3,7 @@ import { ArrowUpRight, Bot, CheckSquare, ChevronDown, Compass, FileText, Flag, F
 import { ApiError, PageUnloadingError, getToken, setToken, workspaceApi } from "./api.js";
 import { AccountMenu } from "./Account.jsx";
 import { markSeen } from "./activity.js";
+import { markOpened, syncOpened, unopenedCount, useOpened } from "./artifactsOpened.js";
 import Artifacts, { withArtifact } from "./Artifacts.jsx";
 import Backlog from "./Backlog.jsx";
 import Chat from "./Chat.jsx";
@@ -20,7 +21,7 @@ import { ago, itemNum, useStableParticipants } from "./backlogFormat.js";
 import Ideas from "./Ideas.jsx";
 import Recurring from "./Recurring.jsx";
 import Todos, { isTodoActive, withTodo } from "./Todos.jsx";
-import { repoName } from "./repos.js";
+import { repoLabels } from "./repos.js";
 import { NotifyRow } from "./settings/Notifications.jsx";
 import SettingsPage from "./settings/SettingsPage.jsx";
 import { SectionIcon, withSection } from "./settings/Sections.jsx";
@@ -38,6 +39,7 @@ import { ShortcutsDialog, isEditableTarget, shouldIgnoreShortcut } from "./short
 import Tour, { hasSeenTour } from "./Tour.jsx";
 import {
   INITIAL_ME_STATE,
+  isChatVisible,
   meStateOnError,
   meStateOnJoined,
   meStateOnLoaded,
@@ -45,7 +47,11 @@ import {
   meStateOnUpdated,
   resolveWorkspaceView,
 } from "./workspaceAuthState.js";
+import { rememberSeen, storedSeen } from "./chatRead.js";
+import UpdateBar from "./UpdateBar.jsx";
+import { versionWatch } from "./updatePrompt.js";
 
+const EMPTY_REPOS = [];
 const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
 const DORMANT_WINDOW_MS = 15 * 60 * 1000;
 const CHAT_PAGE = 50;
@@ -90,7 +96,7 @@ const RENUMBERS = ["backlog.added", "backlog.moved", "backlog.closed", "backlog.
 const QUEUE_RELOADS = [...RENUMBERS, "backlog.updated", "backlog.paused", "backlog.resumed", "backlog.needs_updated"];
 
 // Which collections each event invalidates.
-function collectionFor({ type, data }) {
+export function collectionFor({ type, data }) {
   // Message events carry the message: it is applied to the list as is
   // (applyMessageEvent), so only what it changes elsewhere is reloaded. One
   // about an item changes the item's message count; one that asks people to
@@ -229,6 +235,17 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const [todos, setTodos] = useState([]);
   const [todosLoaded, setTodosLoaded] = useState(false);
   const [artifacts, setArtifacts] = useState([]);
+  const [artifactsLoaded, setArtifactsLoaded] = useState(false);
+  // Which artifacts you have opened, in this browser (#462): the sidebar
+  // counts the new and updated ones. The baseline is taken, and records of
+  // deleted artifacts dropped, once the list has loaded.
+  const opened = useOpened(id, me?.id);
+  useEffect(() => {
+    if (artifactsLoaded && me?.id) syncOpened(id, me.id, artifacts);
+  }, [id, me?.id, artifactsLoaded, artifacts]);
+  const onArtifactOpened = useCallback((art) => {
+    if (me?.id) markOpened(id, me.id, art);
+  }, [id, me?.id]);
   const [webhooks, setWebhooks] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [ideas, setIdeas] = useState([]);
@@ -244,12 +261,15 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const screens = useScreens(id, view, sectionSlug, navigate, backlogNow, sectionsNow);
   const { activeTopic, openTopic } = useActiveTopic(id, view, navigate);
   const shownMessage = useShownMessage(screens.show);
+  // Chat marks messages read only once it is on screen: not while the
+  // workspace loads, is gated, or you haven't joined (#433).
+  const chatVisible = isChatVisible(view, { accountReady: account.ready, gate, workspace, meState });
   const { unread, newAfter, generalSeenId, topicSeen, markTopicRead } = useChatUnread(
     id,
     messages,
     backlog,
     me,
-    view === "chat" && !activeTopic,
+    chatVisible && !activeTopic,
     call,
   );
   const chatTopics = useMemo(
@@ -273,12 +293,10 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
   const [topicSwitcherOpen, setTopicSwitcherOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const tourChecked = useRef(false);
-  const [upgradeReady, setUpgradeReady] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const loadedOnce = useRef(false);
   const epochRef = useRef(0);
   const prevIdRef = useRef(id);
-  const webVersion = useRef(null);
   const joined = meState.status === "joined";
   const visibleScreens = useMemo(
     () => (workspace?.feedback_enabled ? [...SCREENS, FEEDBACK_SCREEN] : SCREENS),
@@ -415,7 +433,9 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
       }),
     artifacts: (isCurrent) =>
       call("GET", "/artifacts").then((list) => {
-        if (isCurrent()) setArtifacts(list);
+        if (!isCurrent()) return;
+        setArtifacts(list);
+        setArtifactsLoaded(true);
       }),
     // Open and promoted ideas: the board shows both.
     ideas: (isCurrent) =>
@@ -528,6 +548,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     setParticipantsLoaded(false);
     setSectionsLoaded(false);
     setTodosLoaded(false);
+    setArtifactsLoaded(false);
     setHasMoreMessages(false);
     setHasMoreActivity(false);
     loadAll();
@@ -666,19 +687,9 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     };
     src.addEventListener("ready", (e) => {
       try {
-        const { version } = JSON.parse(e.data || "{}");
-        if (!version) return;
-        if (!webVersion.current) {
-          webVersion.current = version;
-          return;
-        }
-        if (webVersion.current !== version) {
-          const busy =
-            Boolean(document.querySelector('[role="dialog"]')) ||
-            Array.from(document.querySelectorAll('textarea, input[type="text"]')).some((el) => el.value?.trim());
-          if (!busy) window.location.reload();
-          else setUpgradeReady(true);
-        }
+        // A newer build only raises the update prompt; reloading is the
+        // user's call, so dialogs and drafts survive a deploy (#451).
+        versionWatch.observe(JSON.parse(e.data || "{}").version);
       } catch {
         // Ignore malformed ready payload.
       }
@@ -747,7 +758,7 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     chat: unread,
     actions: me?.open_actions || 0,
     todos: openTodos,
-    artifacts: artifacts.length,
+    artifacts: me?.id ? unopenedCount(artifacts, opened) : 0,
     ideas: ideas.filter((d) => d.status === "open").length,
     feedback: feedback.filter((f) => f.status === "open").length,
   };
@@ -773,16 +784,6 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
         Reload
       </Button>
     </p>
-  ) : upgradeReady ? (
-    <p role="status" className="error-bar">
-      A new version of Unison is available.{" "}
-      <Button variant="primary" size="small" onClick={() => window.location.reload()}>
-        Reload
-      </Button>
-      <Button variant="ghost" onClick={() => setUpgradeReady(false)}>
-        dismiss
-      </Button>
-    </p>
   ) : (
     error && (
       <p role="alert" className="error-bar">
@@ -796,12 +797,13 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
 
   return (
     <ImageUpload.Provider value={uploader}>
-    <MentionProvider participants={stableParticipants} items={backlog} me={me}>
+    <MentionProvider participants={stableParticipants} items={backlog} repos={workspace?.repos || EMPTY_REPOS} me={me}>
     <div
       ref={shellRef}
       className={joined ? "shell" : "shell shell-unjoined"}
       style={sidebarWidth ? { "--sidebar-w": `${sidebarWidth}px` } : undefined}
     >
+      <UpdateBar />
       <Sidebar
         workspace={workspace}
         screensList={visibleScreens}
@@ -971,6 +973,8 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
             <Artifacts
               artifacts={artifacts}
               setArtifacts={setArtifacts}
+              opened={opened}
+              onOpened={onArtifactOpened}
               artifactFile={artifactFile}
               items={backlog}
               participants={stableParticipants}
@@ -1153,9 +1157,8 @@ function useActiveTopic(workspaceId, view, navigate) {
 // #423). General chat advances read_up_to only when general chat is open
 // (not a topic); opening a topic advances only that topic's read marker.
 function useChatUnread(workspaceId, messages, items, me, generalActive, call) {
-  const seenKey = `unison.chat.seen.${workspaceId}`;
   const topicSeenKey = `unison.chat.topics.seen.${workspaceId}`;
-  const [seenId, setSeenId] = useState(() => storedNumber(seenKey));
+  const [seenId, setSeenId] = useState(() => storedSeen(workspaceId));
   const [topicSeen, setTopicSeen] = useState(() => storedJSONMap(topicSeenKey));
   const [seenAtOpen, setSeenAtOpen] = useState(null);
   const [serverId, setServerId] = useState(null); // The server's marker, once fetched.
@@ -1170,6 +1173,9 @@ function useChatUnread(workspaceId, messages, items, me, generalActive, call) {
           if (!r) return;
           setServerId(r.up_to || 0);
           setSeenId((s) => Math.max(s, r.up_to || 0));
+          // Keep the cached marker in step, so the next first paint (and
+          // other tabs) start from it (#433).
+          rememberSeen(workspaceId, r.up_to || 0);
           if (r.topics && typeof r.topics === "object") {
             setTopicSeen((prev) => {
               let changed = false;
@@ -1194,18 +1200,17 @@ function useChatUnread(workspaceId, messages, items, me, generalActive, call) {
     fetchRead();
     window.addEventListener("focus", fetchRead);
     return () => window.removeEventListener("focus", fetchRead);
-  }, [call, me?.id, topicSeenKey]);
+  }, [call, me?.id, workspaceId, topicSeenKey]);
   // Before the effect below marks everything seen.
   useEffect(() => setSeenAtOpen(generalActive ? seenId : null), [generalActive]);
   useEffect(() => {
     if (generalActive && latestId > seenId) {
-      try {
-        localStorage.setItem(seenKey, String(latestId));
-      } catch {}
+      rememberSeen(workspaceId, latestId);
       setSeenId(latestId);
     }
-  }, [generalActive, latestId, seenId, seenKey]);
-  // Tell the server when general chat has been read further than it knows.
+  }, [generalActive, latestId, seenId, workspaceId]);
+  // Tell the server when general chat has been read further than it knows (this also
+  // uploads what this browser had read before the marker moved there).
   useEffect(() => {
     if (me && serverId !== null && seenId > serverId) {
       setServerId(seenId);
@@ -1254,14 +1259,6 @@ function storedJSONMap(key) {
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
-  }
-}
-
-function storedNumber(key) {
-  try {
-    return Number(localStorage.getItem(key)) || 0;
-  } catch {
-    return 0;
   }
 }
 
@@ -1424,7 +1421,7 @@ const FEEDBACK_SCREEN = { id: "feedback", label: "Feedback", Icon: Flag, key: "7
 // The count beside a screen's name: the open backlog as a number; for chat,
 // the messages that need you (strong), else new messages as a dot; for TODOs,
 // active non-snoozed TODOs assigned to you (strong).
-function ScreenCount({ screen, counts }) {
+export function ScreenCount({ screen, counts }) {
   if (screen === "chat") {
     const { actions, chat } = counts;
     if (actions) return <span className="nav-count nav-count-strong" aria-label={`${actions} need${actions === 1 ? "s" : ""} you`}>{actions}</span>;
@@ -1435,6 +1432,14 @@ function ScreenCount({ screen, counts }) {
     return counts.todos ? (
       <span className="nav-count nav-count-strong" aria-label={`${counts.todos} active TODO${counts.todos === 1 ? "" : "s"}`}>
         {counts.todos}
+      </span>
+    ) : null;
+  }
+  if (screen === "artifacts") {
+    const n = counts.artifacts;
+    return n ? (
+      <span className="nav-count nav-count-strong" aria-label={`${n} new or updated artifact${n === 1 ? "" : "s"}`}>
+        {n}
       </span>
     ) : null;
   }
@@ -1506,6 +1511,7 @@ function Sidebar({
   resizer = null,
 }) {
   const repos = workspace.repos || [];
+  const repoLabelList = repoLabels(repos.map((r) => r.url));
   const links = workspace.links || [];
   const [editingLink, setEditingLink] = useState(null); // A link, or "new".
   const [showAllItemTopics, setShowAllItemTopics] = useState(false);
@@ -1709,11 +1715,11 @@ function Sidebar({
                     </a>
                   </li>
                 )}
-                {repos.map((r) => (
+                {repos.map((r, i) => (
                   <li key={r.id}>
                     <a className="nav-link" href={r.url} target="_blank" rel="noreferrer" title={`Repository: ${r.url}`}>
                       <FolderGit2 aria-hidden="true" />
-                      <span className="nav-text">{repoName(r.url)}</span>
+                      <span className="nav-text">{repoLabelList[i]}</span>
                       <ArrowUpRight className="nav-ext" aria-label="(opens in a new tab)" />
                     </a>
                   </li>

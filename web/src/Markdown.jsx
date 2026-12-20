@@ -1,10 +1,15 @@
 import { Fragment, memo } from "react";
+import { ChevronRight } from "lucide-react";
 import { sameParticipantDirectory } from "./backlogFormat.js";
 import { MdImage, imagePath } from "./images.jsx";
 import LatexMath from "./math.jsx";
 import { matchMention, participantTooltip, refersToPR, useMentions } from "./mentions.jsx";
+import { compactPRUrl, matchRepoRef, repoRefHref, singleRepoPRHref } from "./prRefs.js";
 import { itemLink, spaLink } from "./nav.js";
 import { parseTable, startsTable } from "./mdTable.js";
+import { matchDetails, startsDetails } from "./mdDetails.js";
+import CodeCopyButton from "./ui/CodeCopyButton.jsx";
+import TableFrame from "./ui/TableFrame.jsx";
 
 export { refersToPR };
 
@@ -13,21 +18,27 @@ export { refersToPR };
 // literal text, and link hrefs are restricted to http(s) and mailto.
 //
 // Blocks: paragraphs (single newlines are line breaks, as in chat), fenced
-// code, > quotes, - * + and 1. lists (one nested level), # to ### headings
+// code (with a copy button, #463), <details> collapsible blocks (#474), > quotes, - * + and 1. lists (one nested level), # to ### headings
 // (rendered small), --- rules and GFM pipe tables (#403). Inline: **bold** __bold__ *italic*
 // _italic_ ~~strike~~ `code` [text](url), ![alt](workspace image path)
 // (uploaded images only, #292), bare URLs, @mentions, #N backlog
-// item references (links that open the item, #98) and backslash escapes. Unclosed markers render literally. Every scan is linear-time
+// item references (links that open the item, #98; a reference to the
+// current item reads "#N (this item)", #467) and backslash escapes. Unclosed markers render literally. Every scan is linear-time
 // (closing-marker searches are memoized), and nesting depth is capped.
 
 const MAX_DEPTH = 4;
 
-function markdownPropsEqual(prev, next) {
-  if (prev.text !== next.text) return false;
+export function markdownPropsEqual(prev, next) {
+  if (prev.text !== next.text || Boolean(prev.tableTools) !== Boolean(next.tableTools)) return false;
   const s = String(next.text ?? "");
-  if (s.includes("#") && prev.itemsByNumber !== next.itemsByNumber) {
+  if (
+    s.includes("#") &&
+    (prev.itemsByNumber !== next.itemsByNumber || prev.currentItemNumber !== next.currentItemNumber)
+  ) {
     return false;
   }
+  // Pull request references (#472) only appear in text with a "#" or "/pull/".
+  if ((s.includes("#") || s.includes("/pull/")) && prev.prContext !== next.prContext) return false;
   if (s.includes("@")) {
     return (
       prev.me?.id === next.me?.id &&
@@ -38,12 +49,24 @@ function markdownPropsEqual(prev, next) {
   return true;
 }
 
-const MarkdownContent = memo(function MarkdownContent({ text, participants, itemsByNumber, me, onMentionClick }) {
+const MarkdownContent = memo(function MarkdownContent({
+  text,
+  participants,
+  itemsByNumber,
+  currentItemNumber,
+  prContext,
+  tableTools,
+  me,
+  onMentionClick,
+}) {
   return (
     <div className="md">
       {renderBlocks(parseBlocks(String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0, { tables: 0 }), {
         participants,
         itemsByNumber,
+        currentItemNumber: Number(currentItemNumber) || 0,
+        prContext,
+        tableTools: Boolean(tableTools),
         me,
         onMentionClick,
       })}
@@ -51,13 +74,21 @@ const MarkdownContent = memo(function MarkdownContent({ text, participants, item
   );
 }, markdownPropsEqual);
 
-export default function Markdown({ text }) {
+// currentItemNumber (#467) is the number of the backlog item the text
+// belongs to (its description, comments, close note or linked chat); a #N
+// reference to that item renders as "#N (this item)".
+// tableTools (#475) gives wide tables overflow cues and an expand view; the
+// artifact viewer turns it on.
+export default function Markdown({ text, currentItemNumber, tableTools }) {
   const mentions = useMentions();
   return (
     <MarkdownContent
       text={text}
       participants={mentions.participants}
       itemsByNumber={mentions.itemsByNumber}
+      currentItemNumber={currentItemNumber}
+      prContext={mentions.prContext}
+      tableTools={tableTools}
       me={mentions.me}
       onMentionClick={mentions.onMentionClick}
     />
@@ -133,11 +164,19 @@ function parseMathBlock(lines, start) {
 }
 
 function startsBlock(line) {
-  return FENCE.test(line) || startsMathBlock(line) || HEADING.test(line) || QUOTE.test(line) || isRule(line) || LIST_ITEM.test(line);
+  return (
+    FENCE.test(line) ||
+    startsMathBlock(line) ||
+    HEADING.test(line) ||
+    QUOTE.test(line) ||
+    isRule(line) ||
+    LIST_ITEM.test(line) ||
+    startsDetails(line)
+  );
 }
 
 // parseBlocks turns lines into a block tree:
-// { type: "p" | "code" | "math" | "quote" | "list" | "heading" | "hr" | "table", ... }
+// { type: "p" | "code" | "math" | "quote" | "list" | "heading" | "hr" | "table" | "details", ... }
 // state is shared across the whole document: it numbers tables in reading
 // order, for their accessible labels.
 function parseBlocks(lines, depth, state) {
@@ -160,6 +199,19 @@ function parseBlocks(lines, depth, state) {
         continue;
       }
       // Unclosed fence: fall through and treat the line as text.
+    }
+    // <details> blocks (#474), nested no deeper than other containers; an
+    // unmatched or too-deep opener stays literal text.
+    const details = depth < MAX_DEPTH ? matchDetails(lines, i) : null;
+    if (details) {
+      blocks.push({
+        type: "details",
+        open: details.open,
+        summary: details.summary,
+        blocks: parseBlocks(details.body, depth + 1, state),
+      });
+      i = details.next;
+      continue;
     }
     const mathBlock = parseMathBlock(lines, i);
     if (mathBlock) {
@@ -259,10 +311,20 @@ function renderBlocks(blocks, mentions) {
   return blocks.map((b, i) => {
     switch (b.type) {
       case "code":
+        if (!b.text.trim()) {
+          return (
+            <pre key={i} className="md-pre">
+              <code>{b.text}</code>
+            </pre>
+          );
+        }
         return (
-          <pre key={i} className="md-pre">
-            <code>{b.text}</code>
-          </pre>
+          <div key={i} className="md-codeblock">
+            <pre className="md-pre">
+              <code>{b.text}</code>
+            </pre>
+            <CodeCopyButton text={b.text} />
+          </div>
         );
       case "math":
         return (
@@ -283,6 +345,16 @@ function renderBlocks(blocks, mentions) {
           <blockquote key={i} className="md-quote">
             {renderBlocks(b.blocks, mentions)}
           </blockquote>
+        );
+      case "details":
+        return (
+          <details key={i} className="md-details" open={b.open || undefined}>
+            <summary className="md-details-summary">
+              <ChevronRight className="md-details-chevron" aria-hidden="true" />
+              <span>{b.summary ? renderInline(b.summary, 0, mentions) : "Details"}</span>
+            </summary>
+            <div className="md-details-body">{renderBlocks(b.blocks, mentions)}</div>
+          </details>
         );
       case "list":
         return renderList(b, i, mentions);
@@ -320,32 +392,44 @@ function renderList(list, key, mentions) {
 // horizontally when the table is wider than its column.
 function renderTable(table, key, mentions) {
   const align = (c) => (table.aligns[c] ? { textAlign: table.aligns[c] } : undefined);
+  const label = `Table ${table.number}`;
+  const body = (
+    <table className="md-table">
+      <thead>
+        <tr>
+          {table.header.map((cell, c) => (
+            <th key={c} scope="col" style={align(c)}>
+              {renderInline(cell, 0, mentions)}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      {table.rows.length > 0 && (
+        <tbody>
+          {table.rows.map((row, r) => (
+            <tr key={r}>
+              {row.map((cell, c) => (
+                <td key={c} style={align(c)}>
+                  {renderInline(cell, 0, mentions)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      )}
+    </table>
+  );
+  // The artifact viewer adds overflow cues and an expand view (#475).
+  if (mentions.tableTools) {
+    return (
+      <TableFrame key={key} label={label}>
+        {body}
+      </TableFrame>
+    );
+  }
   return (
-    <div key={key} className="md-table-wrap" role="region" aria-label={`Table ${table.number}`} tabIndex={0}>
-      <table className="md-table">
-        <thead>
-          <tr>
-            {table.header.map((cell, c) => (
-              <th key={c} scope="col" style={align(c)}>
-                {renderInline(cell, 0, mentions)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        {table.rows.length > 0 && (
-          <tbody>
-            {table.rows.map((row, r) => (
-              <tr key={r}>
-                {row.map((cell, c) => (
-                  <td key={c} style={align(c)}>
-                    {renderInline(cell, 0, mentions)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        )}
-      </table>
+    <div key={key} className="md-table-wrap" role="region" aria-label={label} tabIndex={0}>
+      {body}
     </div>
   );
 }
@@ -398,7 +482,7 @@ export function safeHref(url) {
   return null;
 }
 
-function link(href, children, key) {
+function link(href, children, key, title) {
   const spa = artifactSpaPath(href);
   if (spa) {
     return (
@@ -408,8 +492,18 @@ function link(href, children, key) {
     );
   }
   return (
-    <a key={key} href={href} target="_blank" rel="noopener noreferrer">
+    <a key={key} href={href} title={title} target="_blank" rel="noopener noreferrer">
       {children}
+    </a>
+  );
+}
+
+// prLink is a pull request link (#472): opens in a new tab, styled like the
+// other references.
+function prLink(href, label, key, title = href) {
+  return (
+    <a key={key} className="md-pr" href={href} title={title} target="_blank" rel="noopener noreferrer">
+      {label}
     </a>
   );
 }
@@ -623,7 +717,9 @@ function renderInline(s, depth = 0, mentions = {}) {
       const url = trimUrl(URL_CHARS.exec(s)[0]);
       const href = safeHref(url);
       if (href) {
-        push(link(href, url, i));
+        // A pull request URL on a known host reads "owner/repo#N" (#472).
+        const short = compactPRUrl(href, mentions.prContext);
+        push(short ? prLink(href, short, i, url) : link(href, url, i));
         i += url.length;
         continue;
       }
@@ -649,17 +745,38 @@ function renderInline(s, depth = 0, mentions = {}) {
         continue;
       }
     }
+    if (c === "#" && depth < MAX_DEPTH && isWord(s[i - 1])) {
+      // owner/repo#N, with owner/repo still in the pending text (#472).
+      const ref = matchRepoRef(s, i, text);
+      const href = ref && repoRefHref(ref.owner, ref.name, ref.number, mentions.prContext);
+      if (href) {
+        text = text.slice(0, ref.start);
+        push(prLink(href, `${ref.owner}/${ref.name}#${ref.number}`, i));
+        i = ref.end;
+        continue;
+      }
+    }
     if (c === "#" && depth < MAX_DEPTH && !isWord(s[i - 1]) && s[i - 1] !== "&" && s[i - 1] !== "/") {
       const m = s.slice(i + 1, i + 11).match(/^\d{1,9}(?![\p{L}\p{N}_])/u);
-      if (m && !refersToPR(s.slice(Math.max(0, i - 16), i))) {
+      if (m && refersToPR(s.slice(Math.max(0, i - 16), i))) {
+        // "PR #N" links when one repository makes the target unambiguous.
+        const href = singleRepoPRHref(m[0], mentions.prContext);
+        if (href) {
+          push(prLink(href, `#${m[0]}`, i));
+          i += 1 + m[0].length;
+          continue;
+        }
+      } else if (m) {
         const num = Number(m[0]);
         const it = mentions.itemsByNumber?.get(num);
         const itemTitle = it
           ? `#${m[0]}: ${it.title} (${(it.status || "open").replace(/_/g, " ")})`
           : `Open backlog item #${m[0]}`;
+        const self = num === mentions.currentItemNumber;
         push(
-          <a key={i} className="md-item" title={itemTitle} {...itemLink(num)}>
+          <a key={i} className={self ? "md-item md-item-self" : "md-item"} title={itemTitle} {...itemLink(num)}>
             #{m[0]}
+            {self && <span className="md-item-self-label"> (this item)</span>}
           </a>,
         );
         i += 1 + m[0].length;
