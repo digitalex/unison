@@ -46,6 +46,14 @@ func TestFeedbackAPI(t *testing.T) {
 		t.Fatalf("reopen = %d %v", status, got)
 	}
 
+	// Duplicate with a note (#476); reopening clears it.
+	if status, got := call(t, "POST", one+"/duplicate", other, `{"note":"same as feedback 9"}`); status != http.StatusOK || got["status"] != "duplicate" || got["resolution_note"] != "same as feedback 9" {
+		t.Fatalf("duplicate = %d %v", status, got)
+	}
+	if status, got := call(t, "POST", one+"/reopen", token, ""); status != http.StatusOK || got["status"] != "open" || got["resolution_note"] != nil {
+		t.Fatalf("reopen duplicate = %d %v", status, got)
+	}
+
 	// Promote to backlog.
 	status, out := call(t, "POST", one+"/promote", other, `{"position":1}`)
 	if status != http.StatusOK {
@@ -59,6 +67,9 @@ func TestFeedbackAPI(t *testing.T) {
 	}
 	if status, _ := call(t, "POST", one+"/promote", other, ""); status != http.StatusConflict {
 		t.Errorf("promote twice = %d, want 409", status)
+	}
+	if status, _ := call(t, "POST", one+"/duplicate", other, ""); status != http.StatusConflict {
+		t.Errorf("duplicate promoted = %d, want 409", status)
 	}
 
 	if status, _ := call(t, "DELETE", one, token, ""); status != http.StatusOK {

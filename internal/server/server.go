@@ -331,6 +331,7 @@ func (s *Server) routes() {
 	h("PATCH "+ws+"/feedback/{id}", s.auth(s.updateFeedback))
 	h("POST "+ws+"/feedback/{id}/promote", s.auth(s.promoteFeedback))
 	h("POST "+ws+"/feedback/{id}/dismiss", s.auth(s.dismissFeedback))
+	h("POST "+ws+"/feedback/{id}/duplicate", s.auth(s.duplicateFeedback))
 	h("POST "+ws+"/feedback/{id}/reopen", s.auth(s.reopenFeedback))
 	h("DELETE "+ws+"/feedback/{id}", s.auth(s.deleteFeedback))
 	h("GET "+ws+"/webhooks", s.listWebhooks)

@@ -75,6 +75,19 @@ func (s *Server) dismissFeedback(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, http.StatusOK, f, evs, err)
 }
 
+// duplicateFeedback marks a report a duplicate (#476), with an optional note.
+func (s *Server) duplicateFeedback(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	var req struct {
+		Note string `json:"note"`
+	}
+	if !ok || !decode(w, r, &req) {
+		return
+	}
+	f, evs, err := s.store.DuplicateFeedback(r.Context(), actor(r), id, req.Note)
+	s.respond(w, http.StatusOK, f, evs, err)
+}
+
 func (s *Server) reopenFeedback(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {

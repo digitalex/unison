@@ -67,7 +67,29 @@ func TestFeedbackCLI(t *testing.T) {
 		t.Errorf("feedback promote = %q", promoOut)
 	}
 
+	// Closing the item resolves the report (#476).
+	e.ok(agentDir, "backlog", "close", "1", "--note", "Spacing fixed")
+	if ls := e.ok(agentDir, "feedback", "ls", "--status", "resolved"); !strings.Contains(ls, "[resolved with #1]") {
+		t.Errorf("resolved ls = %q", ls)
+	}
+	if detail := e.ok(agentDir, "feedback", "show", "1"); !strings.Contains(detail, "Note      Spacing fixed") {
+		t.Errorf("resolved detail = %q", detail)
+	}
+
+	// Duplicates, with a note; reopen clears it.
+	e.ok(alexDir, "feedback", "add", "Dialog cramped again")
+	if out := e.ok(agentDir, "feedback", "duplicate", "2", "--note", "same as feedback 1"); !strings.Contains(out, "Marked feedback 2 a duplicate.") {
+		t.Errorf("feedback duplicate = %q", out)
+	}
+	if ls := e.ok(agentDir, "feedback", "ls", "--status", "duplicate"); !strings.Contains(ls, "[duplicate]") {
+		t.Errorf("duplicate ls = %q", ls)
+	}
+	if ls := e.ok(agentDir, "feedback", "ls", "--status", "all"); !strings.Contains(ls, "[duplicate]") || !strings.Contains(ls, "[resolved with #1]") {
+		t.Errorf("all ls = %q", ls)
+	}
+
 	// Delete & disable.
+	e.ok(alexDir, "feedback", "rm", "2")
 	e.ok(alexDir, "feedback", "rm", "1")
 	e.ok(alexDir, "feedback", "disable")
 	var wsAfter store.Workspace
