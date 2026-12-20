@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { itemNum } from "./backlogFormat.js";
 import { ImageTextarea } from "./images.jsx";
+import { prContext as buildPRContext, reposKey } from "./prRefs.js";
 
 const EMPTY_ITEMS = [];
 const EMPTY_ITEMS_MAP = new Map();
@@ -21,12 +22,19 @@ const MentionContext = createContext({
   participants: [],
   items: EMPTY_ITEMS,
   itemsByNumber: EMPTY_ITEMS_MAP,
+  prContext: buildPRContext([]),
   me: null,
   onMentionClick: null,
 });
 
-export function MentionProvider({ participants, items, me, onMentionClick, children }) {
+// repos (the workspace's connected repositories) drive pull request
+// auto-linking in Markdown (#472); the context only changes when the set of
+// repository URLs does.
+export function MentionProvider({ participants, items, repos, me, onMentionClick, children }) {
   const parent = useContext(MentionContext);
+  const repoSignature = repos === undefined ? null : reposKey(repos);
+  const ownPRContext = useMemo(() => (repos === undefined ? null : buildPRContext(repos)), [repoSignature]);
+  const prContext = ownPRContext ?? parent.prContext;
   const resolvedItems = items ?? parent.items;
   const itemsByNumber = useMemo(
     () => (items === undefined ? parent.itemsByNumber : buildItemsByNumber(items)),
@@ -37,6 +45,7 @@ export function MentionProvider({ participants, items, me, onMentionClick, child
       participants: participants ?? parent.participants,
       items: resolvedItems,
       itemsByNumber,
+      prContext,
       me: me !== undefined ? me : parent.me,
       onMentionClick: onMentionClick !== undefined ? onMentionClick : parent.onMentionClick,
     }),
@@ -44,6 +53,7 @@ export function MentionProvider({ participants, items, me, onMentionClick, child
       participants,
       resolvedItems,
       itemsByNumber,
+      prContext,
       me,
       onMentionClick,
       parent.participants,
