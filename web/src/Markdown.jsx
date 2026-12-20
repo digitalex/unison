@@ -3,6 +3,7 @@ import { sameParticipantDirectory } from "./backlogFormat.js";
 import { MdImage, imagePath } from "./images.jsx";
 import LatexMath from "./math.jsx";
 import { matchMention, participantTooltip, refersToPR, useMentions } from "./mentions.jsx";
+import { compactPRUrl, matchRepoRef, repoRefHref, singleRepoPRHref } from "./prRefs.js";
 import { itemLink, spaLink } from "./nav.js";
 import { parseTable, startsTable } from "./mdTable.js";
 import CodeCopyButton from "./ui/CodeCopyButton.jsx";
@@ -33,6 +34,8 @@ export function markdownPropsEqual(prev, next) {
   ) {
     return false;
   }
+  // Pull request references (#472) only appear in text with a "#" or "/pull/".
+  if ((s.includes("#") || s.includes("/pull/")) && prev.prContext !== next.prContext) return false;
   if (s.includes("@")) {
     return (
       prev.me?.id === next.me?.id &&
@@ -48,6 +51,7 @@ const MarkdownContent = memo(function MarkdownContent({
   participants,
   itemsByNumber,
   currentItemNumber,
+  prContext,
   me,
   onMentionClick,
 }) {
@@ -57,6 +61,7 @@ const MarkdownContent = memo(function MarkdownContent({
         participants,
         itemsByNumber,
         currentItemNumber: Number(currentItemNumber) || 0,
+        prContext,
         me,
         onMentionClick,
       })}
@@ -75,6 +80,7 @@ export default function Markdown({ text, currentItemNumber }) {
       participants={mentions.participants}
       itemsByNumber={mentions.itemsByNumber}
       currentItemNumber={currentItemNumber}
+      prContext={mentions.prContext}
       me={mentions.me}
       onMentionClick={mentions.onMentionClick}
     />
@@ -425,7 +431,7 @@ export function safeHref(url) {
   return null;
 }
 
-function link(href, children, key) {
+function link(href, children, key, title) {
   const spa = artifactSpaPath(href);
   if (spa) {
     return (
@@ -435,8 +441,18 @@ function link(href, children, key) {
     );
   }
   return (
-    <a key={key} href={href} target="_blank" rel="noopener noreferrer">
+    <a key={key} href={href} title={title} target="_blank" rel="noopener noreferrer">
       {children}
+    </a>
+  );
+}
+
+// prLink is a pull request link (#472): opens in a new tab, styled like the
+// other references.
+function prLink(href, label, key, title = href) {
+  return (
+    <a key={key} className="md-pr" href={href} title={title} target="_blank" rel="noopener noreferrer">
+      {label}
     </a>
   );
 }
@@ -650,7 +666,9 @@ function renderInline(s, depth = 0, mentions = {}) {
       const url = trimUrl(URL_CHARS.exec(s)[0]);
       const href = safeHref(url);
       if (href) {
-        push(link(href, url, i));
+        // A pull request URL on a known host reads "owner/repo#N" (#472).
+        const short = compactPRUrl(href, mentions.prContext);
+        push(short ? prLink(href, short, i, url) : link(href, url, i));
         i += url.length;
         continue;
       }
@@ -676,9 +694,28 @@ function renderInline(s, depth = 0, mentions = {}) {
         continue;
       }
     }
+    if (c === "#" && depth < MAX_DEPTH && isWord(s[i - 1])) {
+      // owner/repo#N, with owner/repo still in the pending text (#472).
+      const ref = matchRepoRef(s, i, text);
+      const href = ref && repoRefHref(ref.owner, ref.name, ref.number, mentions.prContext);
+      if (href) {
+        text = text.slice(0, ref.start);
+        push(prLink(href, `${ref.owner}/${ref.name}#${ref.number}`, i));
+        i = ref.end;
+        continue;
+      }
+    }
     if (c === "#" && depth < MAX_DEPTH && !isWord(s[i - 1]) && s[i - 1] !== "&" && s[i - 1] !== "/") {
       const m = s.slice(i + 1, i + 11).match(/^\d{1,9}(?![\p{L}\p{N}_])/u);
-      if (m && !refersToPR(s.slice(Math.max(0, i - 16), i))) {
+      if (m && refersToPR(s.slice(Math.max(0, i - 16), i))) {
+        // "PR #N" links when one repository makes the target unambiguous.
+        const href = singleRepoPRHref(m[0], mentions.prContext);
+        if (href) {
+          push(prLink(href, `#${m[0]}`, i));
+          i += 1 + m[0].length;
+          continue;
+        }
+      } else if (m) {
         const num = Number(m[0]);
         const it = mentions.itemsByNumber?.get(num);
         const itemTitle = it

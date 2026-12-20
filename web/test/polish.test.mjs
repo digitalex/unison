@@ -732,3 +732,50 @@ test("Markdown labels a #N reference to the current item as (this item), keeping
   assert.equal(markdownPropsEqual(base, { ...base, currentItemNumber: 7 }), false);
   assert.equal(markdownPropsEqual({ ...base, text: "plain" }, { ...base, text: "plain", currentItemNumber: 7 }), true);
 });
+
+test("Markdown auto-links pull request references from the workspace's repositories (#472)", () => {
+  const { MentionProvider } = MentionModule;
+  const items = [{ id: 12, number: 12, title: "Item", status: "open" }];
+  const render = (text, repos, currentItemNumber) =>
+    renderWithTheme(
+      React.createElement(
+        MentionProvider,
+        { participants: [], items, repos, me: null },
+        React.createElement(Markdown, { text, currentItemNumber }),
+      ),
+    );
+  const one = [{ url: "https://github.com/acme/app" }];
+  const two = [{ url: "https://github.com/acme/app" }, { url: "https://github.com/acme/web" }];
+  const ghe = [{ url: "https://git.corp.example/team/svc" }];
+
+  const full = render("See https://github.com/acme/app/pull/123/files.", one);
+  assert.match(full, /<a class="md-pr" href="https:\/\/github.com\/acme\/app\/pull\/123\/files" title="https:\/\/github.com\/acme\/app\/pull\/123\/files" target="_blank" rel="noopener noreferrer">acme\/app#123<\/a>\./);
+
+  assert.match(render("Fixed in acme/app#123.", one), /<a class="md-pr" href="https:\/\/github.com\/acme\/app\/pull\/123"[^>]*>acme\/app#123<\/a>\./);
+  assert.match(render("team/svc#4", ghe), /href="https:\/\/git.corp.example\/team\/svc\/pull\/4"/);
+  assert.doesNotMatch(render("other/repo#5", ghe), /<a /);
+  assert.match(render("other/repo#5", one), /href="https:\/\/github.com\/other\/repo\/pull\/5"/);
+
+  assert.match(render("Merged PR #123 today", one), /PR <a class="md-pr" href="https:\/\/github.com\/acme\/app\/pull\/123"[^>]*>#123<\/a> today/);
+  assert.doesNotMatch(render("Merged PR #123 today", two), /<a /);
+  assert.doesNotMatch(render("Merged PR #123 today", []), /<a /);
+  assert.doesNotMatch(render("PR 1-5 are done", one), /<a /);
+
+  // Item links and the (this item) label are unaffected.
+  const item = render("Closing #12, see acme/app#3", one, 12);
+  assert.match(item, /class="md-item md-item-self"[^>]*>#12<span class="md-item-self-label"> \(this item\)<\/span>/);
+  assert.match(item, /class="md-pr"[^>]*>acme\/app#3<\/a>/);
+
+  // Not inside code or existing links.
+  assert.doesNotMatch(render("`acme/app#1` and `PR #2`", one), /class="md-pr"/);
+  assert.doesNotMatch(render("```\nacme/app#1\nhttps://github.com/acme/app/pull/1\n```", one), /class="md-pr"/);
+  assert.match(render("[the fix](https://github.com/acme/app/pull/9)", one), />the fix<\/a>/);
+  assert.doesNotMatch(render("[acme/app#9](https://example.com)", one), /class="md-pr"/);
+
+  // The memo re-renders on a repository change only for text that can hold a reference.
+  const { markdownPropsEqual } = MarkdownModule;
+  const a = { text: "x", prContext: {} };
+  assert.equal(markdownPropsEqual(a, { ...a, prContext: {} }), true);
+  assert.equal(markdownPropsEqual({ ...a, text: "PR #1" }, { ...a, text: "PR #1", prContext: {} }), false);
+  assert.equal(markdownPropsEqual({ ...a, text: "/pull/1" }, { ...a, text: "/pull/1", prContext: {} }), false);
+});
