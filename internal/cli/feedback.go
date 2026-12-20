@@ -36,6 +36,8 @@ func (a *app) feedback(args []string) error {
 		return a.feedbackPromote(args)
 	case "dismiss":
 		return a.feedbackSetStatus(args, "dismiss", "Dismissed")
+	case "duplicate":
+		return a.feedbackDuplicate(args)
 	case "reopen":
 		return a.feedbackSetStatus(args, "reopen", "Reopened")
 	case "delete", "rm":
@@ -79,7 +81,7 @@ func (a *app) feedbackToggle(topic string, args []string, enabled bool) error {
 
 func (a *app) feedbackList(args []string) error {
 	fs := flag.NewFlagSet("feedback list", flag.ContinueOnError)
-	status := fs.String("status", "", "open, promoted, dismissed or all (default: open)")
+	status := fs.String("status", "", "open, promoted, resolved, dismissed, duplicate or all (default: open)")
 	if _, err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -120,6 +122,13 @@ func feedbackState(f *store.Feedback) string {
 		return "[moved to backlog]"
 	case store.FeedbackDismissed:
 		return "[dismissed]"
+	case store.FeedbackResolved:
+		if f.PromotedItemID != nil {
+			return fmt.Sprintf("[resolved with #%d]", promotedFeedbackItemNum(f))
+		}
+		return "[resolved]"
+	case store.FeedbackDuplicate:
+		return "[duplicate]"
 	default:
 		return "[open]"
 	}
@@ -151,6 +160,9 @@ func (a *app) printFeedbackDetail(f *store.Feedback) error {
 	}
 	if f.PromotedBy != nil && f.PromotedAt != nil {
 		a.printf("Moved     by %s, %s (unison backlog show %d)\n", label(people, *f.PromotedBy), ago(*f.PromotedAt), promotedFeedbackItemNum(f))
+	}
+	if f.ResolutionNote != "" {
+		a.printf("Note      %s\n", f.ResolutionNote)
 	}
 	if f.Body != "" {
 		a.printf("\n%s\n", f.Body)
@@ -318,6 +330,25 @@ func (a *app) feedbackSetStatus(args []string, action, past string) error {
 	return nil
 }
 
+func (a *app) feedbackDuplicate(args []string) error {
+	fs := flag.NewFlagSet("feedback duplicate", flag.ContinueOnError)
+	note := fs.String("note", "", "why, e.g. which report it duplicates")
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := oneID(pos, "feedback duplicate <id> [--note N]")
+	if err != nil {
+		return err
+	}
+	var f store.Feedback
+	if ok, err := a.call("POST", fmt.Sprintf("/feedback/%d/duplicate", id), map[string]string{"note": *note}, &f, true); !ok {
+		return err
+	}
+	a.printf("Marked feedback %d a duplicate.\n", f.ID)
+	return nil
+}
+
 // describeFeedbackEvent describes a feedback.* event for `unison wait`.
 func describeFeedbackEvent(who string, e store.Event) string {
 	var f store.Feedback
@@ -328,6 +359,13 @@ func describeFeedbackEvent(who string, e store.Event) string {
 	case "feedback.promoted":
 		if f.PromotedItemID != nil {
 			return fmt.Sprintf("📣 %s moved feedback %d %q to the backlog as #%d", who, f.ID, f.Title, promotedFeedbackItemNum(&f))
+		}
+	case "feedback.updated":
+		switch f.Status {
+		case store.FeedbackResolved:
+			return fmt.Sprintf("✅ feedback %d %q resolved with #%d: %s", f.ID, f.Title, promotedFeedbackItemNum(&f), f.ResolutionNote)
+		case store.FeedbackDuplicate:
+			return fmt.Sprintf("📣 %s marked feedback %d %q a duplicate", who, f.ID, f.Title)
 		}
 	}
 	return fmt.Sprintf("📣 %s %s feedback %d %q", who, strings.TrimPrefix(e.Type, "feedback."), f.ID, f.Title)

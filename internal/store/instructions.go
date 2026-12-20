@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	// MaxInstructionsBytes is the largest workspace instructions body accepted (32 KiB).
-	MaxInstructionsBytes = 32 * 1024
+	// MaxInstructionsBytes is the largest workspace instructions body accepted (256 KiB).
+	MaxInstructionsBytes = 256 * 1024
 	// MaxInstructionsPathLen is the longest repo-relative instructions file path.
 	MaxInstructionsPathLen = 256
 	// InstructionsInlineLimit is the maximum rune count of workspace instructions

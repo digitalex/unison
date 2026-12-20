@@ -331,6 +331,7 @@ func (s *Server) routes() {
 	h("PATCH "+ws+"/feedback/{id}", s.auth(s.updateFeedback))
 	h("POST "+ws+"/feedback/{id}/promote", s.auth(s.promoteFeedback))
 	h("POST "+ws+"/feedback/{id}/dismiss", s.auth(s.dismissFeedback))
+	h("POST "+ws+"/feedback/{id}/duplicate", s.auth(s.duplicateFeedback))
 	h("POST "+ws+"/feedback/{id}/reopen", s.auth(s.reopenFeedback))
 	h("DELETE "+ws+"/feedback/{id}", s.auth(s.deleteFeedback))
 	h("GET "+ws+"/webhooks", s.listWebhooks)
@@ -460,6 +461,8 @@ func storeError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, store.ErrForbidden):
 		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, store.ErrPreconditionFailed):
+		writeError(w, http.StatusPreconditionFailed, err.Error())
 	case errors.Is(err, context.Canceled):
 		writeError(w, statusClientClosedRequest, "client closed request")
 	default:
@@ -846,6 +849,7 @@ func (s *Server) react(on bool) http.HandlerFunc {
 func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Body           string `json:"body"`
+		Details        string `json:"details"`
 		ParentID       *int64 `json:"parent_id"`
 		ItemID         *int64 `json:"item_id"`
 		ActionRequired bool   `json:"action_required"`
@@ -853,7 +857,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	m, evs, err := s.store.Post(r.Context(), actor(r), store.NewMessage{Body: req.Body, ParentID: req.ParentID, ItemID: req.ItemID, ActionRequired: req.ActionRequired})
+	m, evs, err := s.store.Post(r.Context(), actor(r), store.NewMessage{Body: req.Body, Details: req.Details, ParentID: req.ParentID, ItemID: req.ItemID, ActionRequired: req.ActionRequired})
 	if err == nil {
 		s.track(eventMessagePosted, participantActor(actor(r)))
 	}
@@ -891,7 +895,20 @@ func (s *Server) listBacklog(w http.ResponseWriter, r *http.Request) {
 	}
 	list, evs, err := s.store.ListBacklogSection(r.Context(), r.PathValue("ws"), q.Get("status"), q.Get("section"))
 	if err == nil {
-		list = store.FilterBacklogItems(list, q.Get("q"))
+		if query := q.Get("q"); strings.TrimSpace(query) != "" {
+			var hosts store.PRHosts
+			if hosts, err = s.store.WorkspacePRHosts(r.Context(), r.PathValue("ws")); err == nil {
+				list = store.FilterBacklogItemsFor(list, query, hosts)
+			}
+		}
+		if err == nil && q.Get("needs_me") != "" {
+			// Items waiting on the caller (#478); a viewer who hasn't joined is waited on by nothing.
+			if p := viewer(r).participant; p == nil {
+				list = []store.Item{}
+			} else {
+				list, err = s.store.FilterItemsNeedingYou(r.Context(), r.PathValue("ws"), list, p)
+			}
+		}
 		err = store.SortBacklogItems(list, sortBy)
 	}
 	s.respond(w, http.StatusOK, list, evs, err)
@@ -1119,12 +1136,13 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	var req struct {
 		Body           string `json:"body"`
+		Details        string `json:"details"`
 		ActionRequired bool   `json:"action_required"`
 	}
 	if !ok || !decode(w, r, &req) {
 		return
 	}
-	m, evs, err := s.store.PostItemComment(r.Context(), actor(r), id, req.Body, req.ActionRequired)
+	m, evs, err := s.store.PostItemCommentDetails(r.Context(), actor(r), id, req.Body, req.Details, req.ActionRequired)
 	s.respond(w, http.StatusCreated, m, evs, err)
 }
 

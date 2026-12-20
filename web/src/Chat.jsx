@@ -8,6 +8,7 @@ import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import { MentionProvider, MentionTextarea } from "./mentions.jsx";
 import Markdown, { refersToPR } from "./Markdown.jsx";
 import MessageFold from "./MessageFold.jsx";
+import MessageDetails from "./MessageDetails.jsx";
 import ScreenHead from "./ui/ScreenHead.jsx";
 
 // The workspace chat room, a screen of its own. Threads are one level deep.
@@ -252,7 +253,7 @@ export default function Chat({ workspaceId, messages, activity = [], updateMessa
                 <X aria-hidden="true" />
               </Button>
             </header>
-            <ThreadLog key={thread.id} replies={replies.get(thread.id) || []}>
+            <ThreadLog key={thread.id} replies={replies.get(thread.id) || []} deepLinked={shownParent === thread.id}>
               <Message {...messageProps(thread, thread)} />
               <div className="thread-replies">
                 {(replies.get(thread.id) || []).map((r) => (
@@ -412,17 +413,30 @@ function useThreadsRead(thread, replies) {
 
 // ThreadLog scrolls the thread panel to its latest reply when the thread
 // opens and when a reply arrives.
-function ThreadLog({ replies, children }) {
-  const end = useRef(null);
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest" });
+// ThreadLog scrolls a thread (#431): to the bottom when it opens, unless a
+// link shows one of its replies (deepLinked; useShowMessage scrolls to
+// that), and to each new reply while you are at or near the bottom.
+function ThreadLog({ replies, deepLinked = false, children }) {
+  const log = useRef(null);
+  const atBottom = useRef(!deepLinked);
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [replies.length]);
+  const onScroll = () => {
+    const el = log.current;
+    if (el) atBottom.current = isNearBottom(el);
+  };
   return (
-    <div className="thread-log">
+    <div className="thread-log" ref={log} onScroll={onScroll}>
       {children}
-      <div ref={end} />
     </div>
   );
+}
+
+// isNearBottom says whether a scroller is within a line or two of its end.
+function isNearBottom(el, slack = 48) {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= slack;
 }
 
 // useOpenShownThread opens the thread of the shown message when it is a
@@ -530,7 +544,7 @@ function Composer({ workspaceId, parent, items, send: post, mention, onMentioned
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) send(e);
         }}
-        rows={parent ? 2 : 3}
+        rows={3}
         placeholder={placeholder}
       />
       <div className="composer-foot">
@@ -628,9 +642,10 @@ function Message({ workspaceId, message, onDone, isNew, participants, me, flashe
         </span>
         <div className="text">
           <MessageFold text={message.body} forceExpand={flashed === message.id}>
-            <Markdown text={message.body} />
+            <Markdown text={message.body} currentItemNumber={message.item ? itemNum(message.item) : undefined} />
           </MessageFold>
         </div>
+        <MessageDetails details={message.details} currentItemNumber={message.item ? itemNum(message.item) : undefined} />
         {message.item && (
           <a className="chip msg-item" title={`About backlog item #${itemNum(message.item)}: ${message.item.title}`} {...itemLink(itemNum(message.item))}>
             <ListChecks aria-hidden="true" />#{itemNum(message.item)} <span className="msg-item-title">{message.item.title}</span>

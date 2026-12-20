@@ -2,7 +2,8 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Check, Clock, GitPullRequest, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { ago, itemNum, name as participantLabel, prLabel, submitOnModEnter } from "./backlogFormat.js";
 import { MemoMarkdown } from "./Markdown.jsx";
-import { MentionTextarea } from "./mentions.jsx";
+import { MentionTextarea, useMentions } from "./mentions.jsx";
+import { prPlaceholder } from "./prRefs.js";
 import { itemLink } from "./nav.js";
 import { SectionIcon } from "./settings/Sections.jsx";
 import { useKeyShortcut } from "./shortcuts.jsx";
@@ -342,7 +343,7 @@ function NotifyItemRow({ entry, participants, repos, showAssignee, run, onReload
           </div>
           {item.body && (
             <div className="todo-body">
-              <MemoMarkdown text={item.body} />
+              <MemoMarkdown text={item.body} currentItemNumber={num} />
             </div>
           )}
           {item.choices?.length > 0 && (
@@ -439,7 +440,7 @@ function TodoRow({ todo, items, participants, repos, now, showAssignee, onToggle
           </div>
           {todo.body && (
             <div className="todo-body">
-              <MemoMarkdown text={todo.body} />
+              <MemoMarkdown text={todo.body} currentItemNumber={todo.item_id ? linkedNum : undefined} />
             </div>
           )}
           <div className="todo-sub">
@@ -497,6 +498,7 @@ function TodoRow({ todo, items, participants, repos, now, showAssignee, onToggle
 }
 
 export function NewTodoDialog({ initial, humans = [], items = [], me, onClose, onCreate }) {
+  const prExample = prPlaceholder(useMentions().prContext);
   const defaultAssignee = useMemo(() => {
     if (initial?.assignee_id) return initial.assignee_id;
     if (me && !me.sponsor && humans.some((p) => p.id === me.id)) return me.id;
@@ -571,7 +573,7 @@ export function NewTodoDialog({ initial, humans = [], items = [], me, onClose, o
             type="url"
             value={prUrl}
             onChange={(e) => setPrUrl(e.target.value)}
-            placeholder="https://github.com/owner/repo/pull/123"
+            placeholder={prExample}
           />
         </Field>
         <p className="muted field-description">

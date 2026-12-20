@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Link2 } from "lucide-react";
 import Button from "./Button.jsx";
+import { copyTextToClipboard } from "../clipboard.js";
 
 const COPIED_FEEDBACK_MS = 1500;
 
@@ -15,37 +16,7 @@ export function resolveAbsoluteUrl(
   }
 }
 
-function fallbackCopyText(text) {
-  if (typeof document === "undefined" || !document.body) return false;
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.top = "-9999px";
-  area.style.opacity = "0";
-  area.style.pointerEvents = "none";
-  document.body.appendChild(area);
-  try {
-    area.select();
-    return Boolean(document.execCommand?.("copy"));
-  } catch {
-    return false;
-  } finally {
-    area.remove();
-  }
-}
-
-export async function copyTextToClipboard(text) {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to textarea copy fallback when clipboard permission fails.
-    }
-  }
-  return fallbackCopyText(text);
-}
+export { copyTextToClipboard };
 
 export default function CopyLinkButton({
   href,

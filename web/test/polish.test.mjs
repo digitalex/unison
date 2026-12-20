@@ -16,6 +16,7 @@ let GraphicalProvider;
 let graphicalTheme;
 let LatexMath;
 let Markdown;
+let MarkdownModule;
 let MessageFoldModule;
 let CopyLinkModule;
 let WorkspaceModule;
@@ -24,6 +25,9 @@ let IdeasModule;
 let ChatModule;
 let MentionModule;
 let AppThemeModule;
+let KanbanModule;
+let FeedbackModule;
+let MessageDetailsModule;
 
 function collectSourceFiles(dir) {
   const out = [];
@@ -52,7 +56,8 @@ before(async () => {
   GraphicalProvider = graphical.GraphicalProvider;
   graphicalTheme = graphical.theme;
   LatexMath = (await vite.ssrLoadModule("/src/math.jsx")).default;
-  Markdown = (await vite.ssrLoadModule("/src/Markdown.jsx")).default;
+  MarkdownModule = await vite.ssrLoadModule("/src/Markdown.jsx");
+  Markdown = MarkdownModule.default;
   MessageFoldModule = await vite.ssrLoadModule("/src/MessageFold.jsx");
   CopyLinkModule = await vite.ssrLoadModule("/src/ui/CopyLinkButton.jsx");
   WorkspaceModule = await vite.ssrLoadModule("/src/Workspace.jsx");
@@ -61,6 +66,9 @@ before(async () => {
   ChatModule = await vite.ssrLoadModule("/src/Chat.jsx");
   MentionModule = await vite.ssrLoadModule("/src/mentions.jsx");
   AppThemeModule = await vite.ssrLoadModule("/src/ui/AppTheme.jsx");
+  KanbanModule = await vite.ssrLoadModule("/src/Kanban.jsx");
+  FeedbackModule = await vite.ssrLoadModule("/src/Feedback.jsx");
+  MessageDetailsModule = await vite.ssrLoadModule("/src/MessageDetails.jsx");
 });
 
 after(async () => {
@@ -356,6 +364,88 @@ test("Markdown renders inline $...$, display $$...$$, currency guards, and malfo
   }
 });
 
+test("the sidebar counts unopened artifacts, kept live by artifact events on any screen (#462)", () => {
+  const { ScreenCount, collectionFor } = WorkspaceModule;
+  const three = renderToStaticMarkup(React.createElement(ScreenCount, { screen: "artifacts", counts: { artifacts: 3 } }));
+  assert.match(three, /class="nav-count nav-count-strong"/);
+  assert.match(three, /aria-label="3 new or updated artifacts"/);
+  assert.match(three, />3<\/span>/);
+  const one = renderToStaticMarkup(React.createElement(ScreenCount, { screen: "artifacts", counts: { artifacts: 1 } }));
+  assert.match(one, /aria-label="1 new or updated artifact"/);
+  assert.equal(renderToStaticMarkup(React.createElement(ScreenCount, { screen: "artifacts", counts: { artifacts: 0 } })), "");
+  for (const type of ["artifact.added", "artifact.updated", "artifact.deleted"]) {
+    assert.deepEqual(collectionFor({ type, data: {} }), ["artifacts"], type);
+  }
+});
+
+test("Markdown fenced code blocks get a copy button; empty blocks and inline code do not (#463)", () => {
+  const html = renderWithTheme(
+    React.createElement(Markdown, { text: "Run `make web` then:\n```\ngo test ./...\n```" }),
+  );
+  assert.equal((html.match(/class="md-codeblock"/g) || []).length, 1);
+  assert.match(html, /<div class="md-codeblock"><pre class="md-pre"><code>go test \.\/\.\.\.<\/code><\/pre><button/);
+  assert.match(html, /aria-label="Copy code"/);
+  assert.match(html, /role="status" aria-live="polite"/);
+  // The button is a sibling of the <pre>, so the code's text stays exactly the code.
+  const pre = html.match(/<pre class="md-pre">([\s\S]*?)<\/pre>/)[1];
+  assert.equal(pre, "<code>go test ./...</code>");
+  // Inline code stays a plain span.
+  assert.match(html, /<code class="md-code">make web<\/code>/);
+  assert.equal((html.match(/Copy code/g) || []).length, 2, "one button: aria-label and title");
+
+  const empty = renderWithTheme(React.createElement(Markdown, { text: "```\n   \n```" }));
+  assert.ok(empty.includes('class="md-pre"'));
+  assert.ok(!empty.includes("md-codeblock"));
+  assert.ok(!empty.includes("Copy code"));
+
+  const two = renderWithTheme(React.createElement(Markdown, { text: "```\na\n```\n\n```\nb\n```" }));
+  assert.equal((two.match(/aria-label="Copy code"/g) || []).length, 2);
+});
+
+test("Kanban folds paused items into a collapsible Paused section atop Backlog, keeping 3 columns (#468)", () => {
+  const { default: Kanban } = KanbanModule;
+  const card = (id, status, position) => ({ id, number: id, title: `Item ${id}`, status, position, prs: [], needs: [], created_by: 1, created_at: 1, updated_at: 1 });
+  const reorder = { arrange: (_g, l) => l, classesFor: () => [], isLifted: () => false, pointerDown() {}, keyDown() {} };
+  const board = (groups, extra = {}) =>
+    renderWithTheme(
+      React.createElement(Kanban, {
+        groups,
+        done: [],
+        pending: [],
+        participants: [],
+        me: null,
+        repos: [],
+        run() {},
+        reorder,
+        onOpen() {},
+        onAdd() {},
+        ...extra,
+      }),
+    );
+  const withPaused = { in_progress: [card(5, "in_progress", 1)], open: [card(1, "open", 2), card(3, "open", 4)], paused: [card(2, "paused", 3)] };
+
+  const collapsed = board(withPaused);
+  assert.equal((collapsed.match(/class="kanban-col"/g) || []).length, 3, "still three columns");
+  assert.match(collapsed, /class="kanban-paused has-next"/);
+  assert.match(collapsed, /<button type="button" class="kanban-paused-head" aria-expanded="false">[\s\S]*?<span>Paused<\/span><span class="count">1<\/span>/);
+  assert.ok(!collapsed.includes("Item 2"), "paused cards are hidden while collapsed");
+  assert.ok(collapsed.includes("Item 1") && collapsed.includes("Item 3"));
+  // The Paused section comes first in the Backlog column, before the open cards.
+  assert.ok(collapsed.indexOf("kanban-paused-head") < collapsed.indexOf("Item 1"));
+
+  const searching = board(withPaused, { isFiltering: true });
+  assert.match(searching, /class="kanban-paused-head" aria-expanded="true"/);
+  assert.match(searching, /data-id="2" data-status="paused" data-group="paused"/, "paused cards reorder among themselves");
+  assert.match(searching, /data-id="1" data-status="open" data-group="open"/);
+
+  const none = board({ in_progress: [], open: [card(1, "open", 1)], paused: [] });
+  assert.ok(!none.includes("kanban-paused"), "no Paused chrome without paused items");
+
+  const onlyPaused = board({ in_progress: [], open: [], paused: [card(2, "paused", 1)] });
+  assert.match(onlyPaused, /class="kanban-paused"/, "no divider when nothing follows");
+  assert.ok(!onlyPaused.includes("Nothing queued."));
+});
+
 test("MessageFold registers a single shared selectionchange listener and expands matching fold", () => {
   const {
     default: MessageFold,
@@ -616,4 +706,194 @@ test("AppTheme renders GraphicalProvider with resolved colorMode and theme.css m
   assert.ok(css.includes(':root[data-color-mode="light"]'));
   assert.ok(css.includes(':root[data-color-mode="dark"]'));
   assert.ok(css.includes('[data-color-mode="dark"] .shot-dark'));
+});
+
+test("Markdown labels a #N reference to the current item as (this item), keeping cross-references compact (#467)", () => {
+  const { MentionProvider } = MentionModule;
+  const items = [
+    { id: 42, number: 42, title: "Fix login", status: "in_progress" },
+    { id: 7, number: 7, title: "Docs", status: "open" },
+  ];
+  const render = (text, currentItemNumber) =>
+    renderWithTheme(
+      React.createElement(
+        MentionProvider,
+        { participants: [], items, me: null },
+        React.createElement(Markdown, { text, currentItemNumber }),
+      ),
+    );
+  const html = render("Closing #42 now; see #7 and #999.", 42);
+  assert.match(html, /class="md-item md-item-self"[^>]*title="#42: Fix login \(in progress\)"[^>]*>#42<span class="md-item-self-label"> \(this item\)<\/span><\/a>/);
+  assert.match(html, /class="md-item"[^>]*title="#7: Docs \(open\)"[^>]*>#7<\/a>/);
+  assert.match(html, /class="md-item"[^>]*title="Open backlog item #999"[^>]*>#999<\/a>/);
+  assert.equal((html.match(/\(this item\)/g) || []).length, 1);
+  // Without an item context, nothing is a self-reference.
+  assert.doesNotMatch(render("Closing #42.", undefined), /this item/);
+  // The memo re-renders when the current item changes, but only for text with a #.
+  const { markdownPropsEqual } = MarkdownModule;
+  const base = { text: "see #42", itemsByNumber: null, currentItemNumber: 42 };
+  assert.equal(markdownPropsEqual(base, { ...base }), true);
+  assert.equal(markdownPropsEqual(base, { ...base, currentItemNumber: 7 }), false);
+  assert.equal(markdownPropsEqual({ ...base, text: "plain" }, { ...base, text: "plain", currentItemNumber: 7 }), true);
+});
+
+test("Markdown auto-links pull request references from the workspace's repositories (#472)", () => {
+  const { MentionProvider } = MentionModule;
+  const items = [{ id: 12, number: 12, title: "Item", status: "open" }];
+  const render = (text, repos, currentItemNumber) =>
+    renderWithTheme(
+      React.createElement(
+        MentionProvider,
+        { participants: [], items, repos, me: null },
+        React.createElement(Markdown, { text, currentItemNumber }),
+      ),
+    );
+  const one = [{ url: "https://github.com/acme/app" }];
+  const two = [{ url: "https://github.com/acme/app" }, { url: "https://github.com/acme/web" }];
+  const ghe = [{ url: "https://git.corp.example/team/svc" }];
+
+  const full = render("See https://github.com/acme/app/pull/123/files.", one);
+  assert.match(full, /<a class="md-pr" href="https:\/\/github.com\/acme\/app\/pull\/123\/files" title="https:\/\/github.com\/acme\/app\/pull\/123\/files" target="_blank" rel="noopener noreferrer">acme\/app#123<\/a>\./);
+
+  assert.match(render("Fixed in acme/app#123.", one), /<a class="md-pr" href="https:\/\/github.com\/acme\/app\/pull\/123"[^>]*>acme\/app#123<\/a>\./);
+  assert.match(render("team/svc#4", ghe), /href="https:\/\/git.corp.example\/team\/svc\/pull\/4"/);
+  assert.doesNotMatch(render("other/repo#5", ghe), /<a /);
+  assert.match(render("other/repo#5", one), /href="https:\/\/github.com\/other\/repo\/pull\/5"/);
+
+  assert.match(render("Merged PR #123 today", one), /PR <a class="md-pr" href="https:\/\/github.com\/acme\/app\/pull\/123"[^>]*>#123<\/a> today/);
+  assert.doesNotMatch(render("Merged PR #123 today", two), /<a /);
+  assert.doesNotMatch(render("Merged PR #123 today", []), /<a /);
+  assert.doesNotMatch(render("PR 1-5 are done", one), /<a /);
+
+  // Item links and the (this item) label are unaffected.
+  const item = render("Closing #12, see acme/app#3", one, 12);
+  assert.match(item, /class="md-item md-item-self"[^>]*>#12<span class="md-item-self-label"> \(this item\)<\/span>/);
+  assert.match(item, /class="md-pr"[^>]*>acme\/app#3<\/a>/);
+
+  // Not inside code or existing links.
+  assert.doesNotMatch(render("`acme/app#1` and `PR #2`", one), /class="md-pr"/);
+  assert.doesNotMatch(render("```\nacme/app#1\nhttps://github.com/acme/app/pull/1\n```", one), /class="md-pr"/);
+  assert.match(render("[the fix](https://github.com/acme/app/pull/9)", one), />the fix<\/a>/);
+  assert.doesNotMatch(render("[acme/app#9](https://example.com)", one), /class="md-pr"/);
+
+  // The memo re-renders on a repository change only for text that can hold a reference.
+  const { markdownPropsEqual } = MarkdownModule;
+  const a = { text: "x", prContext: {} };
+  assert.equal(markdownPropsEqual(a, { ...a, prContext: {} }), true);
+  assert.equal(markdownPropsEqual({ ...a, text: "PR #1" }, { ...a, text: "PR #1", prContext: {} }), false);
+  assert.equal(markdownPropsEqual({ ...a, text: "/pull/1" }, { ...a, text: "/pull/1", prContext: {} }), false);
+});
+
+test("Markdown renders <details>/<summary> blocks safely, falling back to literal text (#474)", () => {
+  const md = (text) => renderWithTheme(React.createElement(Markdown, { text }));
+  const html = md("Intro\n<details>\n<summary>Full **benchmark** table</summary>\n\n| run | p50 |\n| --- | --- |\n| a | 12 |\n\n</details>\nOutro");
+  assert.match(html, /<p class="md-p">Intro<\/p><details class="md-details"><summary class="md-details-summary"><svg[^>]*md-details-chevron[^>]*>.*?<\/svg><span>Full <strong>benchmark<\/strong> table<\/span><\/summary><div class="md-details-body"><div class="md-table-wrap"/);
+  assert.match(html, /<\/table><\/div><\/div><\/details><p class="md-p">Outro<\/p>/);
+  assert.doesNotMatch(html, /&lt;details/);
+
+  assert.match(md("<details open>\nshown\n</details>"), /<details class="md-details" open="">/);
+  assert.match(md("<details>\nbody\n</details>"), /<span>Details<\/span>/);
+  assert.match(md("<details>\n<details>\ninner\n</details>\n</details>"), /md-details-body"><details class="md-details">/);
+
+  // Unclosed or attribute-carrying tags stay literal and nothing after is lost.
+  const unclosed = md("<details>\n<summary>S</summary>\n\nkept text");
+  assert.doesNotMatch(unclosed, /<details/);
+  assert.match(unclosed, /&lt;details&gt;/);
+  assert.match(unclosed, /kept text/);
+  const attr = md('<details class="x">\nbody\n</details>\n\nafter');
+  assert.doesNotMatch(attr, /<details/);
+  assert.match(attr, /&lt;details class=&quot;x&quot;&gt;/);
+  assert.match(attr, /after/);
+
+  // Code fences and inline code are untouched.
+  assert.doesNotMatch(md("```\n<details>\nx\n</details>\n```"), /<details/);
+  assert.doesNotMatch(md("Use `<details>` here"), /<details/);
+});
+
+test("Artifact tables get a frame with overflow tools; other tables and wrapping rules stay plain (#475)", () => {
+  const text = "| Long header name | Another long header |\n| --- | --- |\n| `src/a/very/long/path.js` | x |";
+  const plain = renderWithTheme(React.createElement(Markdown, { text }));
+  assert.match(plain, /<div class="md-table-wrap" role="region" aria-label="Table 1" tabindex="0"><table class="md-table">/);
+  assert.doesNotMatch(plain, /md-table-frame/);
+  const framed = renderWithTheme(React.createElement(Markdown, { text, tableTools: true }));
+  assert.match(framed, /<div class="md-table-frame"><div class="md-table-viewport"><div class="md-table-wrap" role="region" aria-label="Table 1" tabindex="0"><table class="md-table">/);
+  // No overflow is measured on the server, so no Expand control or fades.
+  assert.doesNotMatch(framed, /Expand|fade-(left|right)/);
+
+  const { markdownPropsEqual } = MarkdownModule;
+  assert.equal(markdownPropsEqual({ text: "x" }, { text: "x", tableTools: true }), false);
+
+  const css = fs.readFileSync(path.join(webRoot, "src/theme.css"), "utf8");
+  assert.match(css, /\.md-table th \{[^}]*white-space: normal;[^}]*text-wrap: balance;/);
+  assert.match(css, /\.md-table td \{\s*max-width: 36ch;/);
+  assert.match(css, /\.md-table td :is\(code, a\) \{\s*overflow-wrap: anywhere;/);
+  assert.match(css, /\.md-table-expanded thead th \{[^}]*position: sticky;/);
+  assert.match(css, /@media print \{[^@]*\.md-table-tools/);
+});
+
+test("Feedback screen groups Open, In progress and a collapsed Closed drawer (#476)", () => {
+  const { default: Feedback } = FeedbackModule;
+  const report = (id, status, extra = {}) => ({ id, status, title: `Report ${id}`, kind: "bug", severity: "medium", created_by: 1, created_at: id, updated_at: id, ...extra });
+  const html = renderWithTheme(
+    React.createElement(Feedback, {
+      feedback: [
+        report(1, "open"),
+        report(2, "promoted", { promoted_item_id: 20, promoted_item_number: 7 }),
+        report(3, "resolved", { promoted_item_id: 21, promoted_item_number: 8, resolution_note: "Fixed it" }),
+        report(4, "duplicate", { resolution_note: "same as feedback 1" }),
+      ],
+      setFeedback() {},
+      participants: [{ id: 1, name: "Alex" }],
+      call: async () => null,
+      onError() {},
+    }),
+  );
+  assert.match(html, /Open<span class="count">1<\/span>/);
+  assert.match(html, /In progress<span class="count">1<\/span>/);
+  assert.match(html, /<button type="button" class="group-head" aria-expanded="false">[\s\S]*?Closed<\/span><span class="count">2<\/span>/);
+  assert.ok(html.includes("Report 2") && !html.includes("Report 3") && !html.includes("Report 4"), "closed reports stay in the drawer");
+});
+
+test("Kanban cards show the waiting chip, in the accent tone when it waits on me (#478)", () => {
+  const { default: Kanban } = KanbanModule;
+  const card = (id, status, position) => ({ id, number: id, title: `Item ${id}`, status, position, prs: [], needs: [], created_by: 1, created_at: 1, updated_at: 1 });
+  const reorder = { arrange: (_g, l) => l, classesFor: () => [], isLifted: () => false, pointerDown() {}, keyDown() {} };
+  const waiting = new Map([
+    [1, [{ id: 1, item_id: 1, assignee_id: 7, assignee_name: "Alex", title: "OK?" }]],
+    [5, [{ id: 2, item_id: 5, assignee_id: 8, assignee_name: "Bo", title: "Design" }]],
+  ]);
+  const html = renderWithTheme(
+    React.createElement(Kanban, {
+      groups: { in_progress: [card(5, "in_progress", 1)], open: [card(1, "open", 2)], paused: [] },
+      done: [],
+      pending: [],
+      participants: [],
+      me: { id: 7 },
+      repos: [],
+      run() {},
+      reorder,
+      waiting,
+      onOpen() {},
+      onAdd() {},
+    }),
+  );
+  assert.match(html, /<span class="chip waiting-chip waiting-chip-mine" title="Waiting on you: OK\?">Needs you<\/span>/);
+  assert.match(html, /<span class="chip waiting-chip" title="Waiting on @Bo: Design">Waiting on @Bo<\/span>/);
+});
+
+test("Message details render folded under the body, outside the long-message fold (#473)", () => {
+  const { default: MessageDetails, detailsLineCount } = MessageDetailsModule;
+  assert.equal(detailsLineCount(""), 0);
+  assert.equal(detailsLineCount("  a\nb\n"), 2);
+  assert.ok(!renderWithTheme(React.createElement(MessageDetails, { details: "   " })).includes("msg-details"));
+  const html = renderWithTheme(React.createElement(MessageDetails, { details: "ok pkg/a\nFAIL pkg/b" }));
+  assert.match(html, /<details class="msg-details"><summary class="msg-details-summary">/, "closed by default, native details");
+  assert.ok(!/<details[^>]* open/.test(html), "collapsed");
+  assert.match(html, /Details<span class="msg-details-count">2 lines<\/span>/);
+  assert.ok(html.includes("FAIL pkg/b"), "content stays in the DOM for find-in-page");
+
+  const chat = fs.readFileSync(path.join(webRoot, "src/Chat.jsx"), "utf8");
+  assert.ok(chat.indexOf("<MessageDetails") > chat.indexOf("</MessageFold>"), "the fold wraps the body only");
+  const dialog = fs.readFileSync(path.join(webRoot, "src/BacklogItemDialog.jsx"), "utf8");
+  assert.equal((dialog.match(/<MessageDetails /g) || []).length, 2, "item thread rows and idea comments");
 });

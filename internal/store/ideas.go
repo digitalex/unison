@@ -46,6 +46,7 @@ type IdeaComment struct {
 	WorkspaceID string `json:"workspace_id"`
 	AuthorID    int64  `json:"author_id"`
 	Body        string `json:"body"`
+	Details     string `json:"details,omitempty"` // folded supporting material (#473)
 	CreatedAt   int64  `json:"created_at"`
 }
 
@@ -317,11 +318,11 @@ func promotedBody(t *tx, wsID string, d *Idea, comments []IdeaComment) (string, 
 
 // ---- Discussion ----
 
-const ideaCommentCols = `id, idea_id, workspace_id, author_id, body, created_at`
+const ideaCommentCols = `id, idea_id, workspace_id, author_id, body, details, created_at`
 
 func scanIdeaComment(row interface{ Scan(...any) error }) (*IdeaComment, error) {
 	var c IdeaComment
-	if err := row.Scan(&c.ID, &c.IdeaID, &c.WorkspaceID, &c.AuthorID, &c.Body, &c.CreatedAt); err != nil {
+	if err := row.Scan(&c.ID, &c.IdeaID, &c.WorkspaceID, &c.AuthorID, &c.Body, &c.Details, &c.CreatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -364,6 +365,12 @@ func (s *Store) ListIdeaComments(ctx context.Context, wsID string, ideaID int64)
 // AddIdeaComment adds a comment to an idea's discussion and records
 // idea.commented. Promoted ideas can still be discussed.
 func (s *Store) AddIdeaComment(ctx context.Context, actor *Participant, ideaID int64, body string) (*IdeaComment, []Event, error) {
+	return s.AddIdeaCommentDetails(ctx, actor, ideaID, body, "")
+}
+
+// AddIdeaCommentDetails is AddIdeaComment with details: supporting material
+// shown folded under the body (#473).
+func (s *Store) AddIdeaCommentDetails(ctx context.Context, actor *Participant, ideaID int64, body, details string) (*IdeaComment, []Event, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, nil, fmt.Errorf("%w: comment body is required", ErrInvalid)
@@ -373,9 +380,9 @@ func (s *Store) AddIdeaComment(ctx context.Context, actor *Participant, ideaID i
 		if _, err := getIdea(t, actor.WorkspaceID, ideaID); err != nil {
 			return err
 		}
-		c = &IdeaComment{IdeaID: ideaID, WorkspaceID: actor.WorkspaceID, AuthorID: actor.ID, Body: body, CreatedAt: log.now}
-		id, err := t.insert(`INSERT INTO idea_comments (idea_id, workspace_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)`, "id",
-			c.IdeaID, c.WorkspaceID, c.AuthorID, c.Body, c.CreatedAt)
+		c = &IdeaComment{IdeaID: ideaID, WorkspaceID: actor.WorkspaceID, AuthorID: actor.ID, Body: body, Details: strings.TrimSpace(details), CreatedAt: log.now}
+		id, err := t.insert(`INSERT INTO idea_comments (idea_id, workspace_id, author_id, body, details, created_at) VALUES (?, ?, ?, ?, ?, ?)`, "id",
+			c.IdeaID, c.WorkspaceID, c.AuthorID, c.Body, c.Details, c.CreatedAt)
 		if err != nil {
 			return err
 		}

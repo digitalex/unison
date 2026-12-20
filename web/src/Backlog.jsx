@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Columns3, GitPullRequest, GripVertical, List, MessageSquare, Plus } from "lucide-react";
+import { Columns3, GitPullRequest, GripVertical, List, MessageSquare, Plus, UserCheck } from "lucide-react";
 import { ItemDialog, NewItemDialog } from "./BacklogItemDialog.jsx";
 import { STATUS_LABELS, blockerLabel, blockerTitle, blockersOf, itemNum, meta, name, prLabel, useStableParticipants } from "./backlogFormat.js";
 import {
@@ -17,6 +17,9 @@ import {
 } from "./backlogView.jsx";
 import Kanban from "./Kanban.jsx";
 import { partitionDoneItems } from "./doneRecurring.js";
+import { partitionPaused } from "./backlogPaused.js";
+import { filterNeedsMe, nextSnoozeEnd, waitingByItem } from "./needsMe.js";
+import WaitingChip from "./WaitingChip.jsx";
 import { OPEN_ITEM } from "./nav.js";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import { RecurringMarker } from "./Recurring.jsx";
@@ -46,7 +49,26 @@ export default function Backlog({ section = null, sections = [], items, allItems
   }, []);
   const clearSearch = useCallback(() => updateSearchQuery(""), [updateSearchQuery]);
   const trimmedQuery = searchQuery.trim();
-  const isFiltering = trimmedQuery.length > 0;
+  const isSearching = trimmedQuery.length > 0;
+  // "Needs me" (#478): only the items waiting on the viewer. Like a search,
+  // it stops reordering and opens the groups that hold matches.
+  const [needsMeOn, setNeedsMeOn] = useState(false);
+  const toggleNeedsMe = useCallback(() => {
+    setNeedsMeOn((on) => !on);
+    setSearchCollapsed({});
+  }, []);
+  const isFiltering = isSearching || needsMeOn;
+  const meId = me?.id || 0;
+  const now = useSnoozeClock(todos, meId);
+  const waiting = useMemo(() => waitingByItem(todos, meId, now), [todos, meId, now]);
+  const applyFilters = useCallback(
+    (list) => {
+      let out = isSearching ? filterBacklogItems(list, trimmedQuery) : list;
+      if (needsMeOn) out = filterNeedsMe(out, waiting, meId);
+      return out;
+    },
+    [isSearching, trimmedQuery, needsMeOn, waiting, meId],
+  );
   const [creating, setCreating] = useState(false);
   useKeyShortcut(
     (e) => !e.shiftKey && (e.key === "c" || e.key === "C"),
@@ -75,19 +97,19 @@ export default function Backlog({ section = null, sections = [], items, allItems
   const effectiveGroupBy = showGroupControl ? groupBy : "status";
   const canReorder = sort === "priority" && effectiveGroupBy === "status" && !isFiltering;
   const lookupItems = allItems || items;
-  const visibleItems = useMemo(
-    () => (isFiltering ? filterBacklogItems(items, trimmedQuery) : items),
-    [isFiltering, items, trimmedQuery],
-  );
-  const visibleLookupItems = useMemo(
-    () => (isFiltering ? filterBacklogItems(lookupItems, trimmedQuery) : lookupItems),
-    [isFiltering, lookupItems, trimmedQuery],
+  const visibleItems = useMemo(() => applyFilters(items), [applyFilters, items]);
+  const visibleLookupItems = useMemo(() => applyFilters(lookupItems), [applyFilters, lookupItems]);
+  const needsMeCount = useMemo(
+    () => filterNeedsMe(view !== "kanban" && effectiveGroupBy === "section" ? lookupItems : items, waiting, meId).length,
+    [view, effectiveGroupBy, lookupItems, items, waiting, meId],
   );
   const { queued, groups, extraStatuses, done } = useMemo(() => buildBacklogStatusView(visibleItems, sort), [visibleItems, sort]);
+  // The board's Backlog column: open items, with paused ones in their own
+  // collapsible sub-section and reorder group (#468).
   const kanbanGroups = useMemo(
     () => ({
       in_progress: groups.in_progress,
-      open: queued.filter((it) => it.status !== "in_progress"),
+      ...partitionPaused(queued.filter((it) => it.status !== "in_progress")),
     }),
     [groups.in_progress, queued],
   );
@@ -116,22 +138,11 @@ export default function Backlog({ section = null, sections = [], items, allItems
   const hintId = useId();
   const repos = useMemo(() => workspace?.repos || EMPTY_REPOS, [workspace?.repos]);
 
-  const openTodosByItem = useMemo(() => {
-    const map = new Map();
-    for (const td of todos) {
-      if (td.kind === "section_item" || td.status !== "open" || !td.item_id) continue;
-      const list = map.get(td.item_id);
-      if (list) list.push(td);
-      else map.set(td.item_id, [td]);
-    }
-    return map;
-  }, [todos]);
-
   const renderRow = (groupKey, it, list, extra = {}) => (
     <BacklogRow
       key={it.id}
       item={it}
-      waitingTodos={openTodosByItem.get(it.id)}
+      waitingTodos={waiting.get(it.id)}
       groupKey={groupKey}
       list={list}
       highlight={created === it.id}
@@ -188,7 +199,8 @@ export default function Backlog({ section = null, sections = [], items, allItems
   useEffect(() => {
     if (rawPendingRows.length < adding.length) setAdding(rawPendingRows);
   }, [rawPendingRows.length, adding.length]);
-  const pendingRows = isFiltering ? filterBacklogItems(rawPendingRows, trimmedQuery) : rawPendingRows;
+  let pendingRows = isSearching ? filterBacklogItems(rawPendingRows, trimmedQuery) : rawPendingRows;
+  if (needsMeOn) pendingRows = pendingRows.filter((x) => meId && Number(x.assignee_id) === meId);
   const statusPendingRows = pendingRows.filter((x) => (x.section_id || 0) === (section?.id || 0));
 
   const usingSectionGroups = view !== "kanban" && effectiveGroupBy === "section" && Boolean(sectionView);
@@ -196,6 +208,10 @@ export default function Backlog({ section = null, sections = [], items, allItems
     ? sectionView.activeCount + sectionView.done.length + pendingRows.length
     : queued.length + done.length + statusPendingRows.length;
   const showEmptySearch = isFiltering && totalMatchCount === 0;
+  const clearFilters = () => {
+    clearSearch();
+    setNeedsMeOn(false);
+  };
 
   const screenLabel = section ? section.name : "Backlog";
   const newButtonLabel = section ? `New ${section.name}` : "New item";
@@ -223,6 +239,7 @@ export default function Backlog({ section = null, sections = [], items, allItems
   return (
     <section className="screen" aria-label={screenLabel}>
       <ScreenHead title={headTitle} tools={toolbar}>
+        {me && <NeedsMeToggle on={needsMeOn} count={needsMeCount} onToggle={toggleNeedsMe} />}
         <BacklogSearch value={searchQuery} onChange={updateSearchQuery} label={searchLabel} />
         {head}
         <Button variant="primary" size="small" onClick={() => setCreating(true)} aria-haspopup="dialog" aria-label={newButtonLabel}>
@@ -248,11 +265,15 @@ export default function Backlog({ section = null, sections = [], items, allItems
         </p>
 
         {showEmptySearch ? (
-          <BacklogSearchEmpty query={trimmedQuery} onClear={clearSearch} />
+          isSearching ? (
+            <BacklogSearchEmpty query={trimmedQuery} onClear={clearFilters} />
+          ) : (
+            <NeedsMeEmpty onClear={clearFilters} />
+          )
         ) : view === "kanban" ? (
           <Kanban
             groups={kanbanGroups}
-            {...{ done, sort, me, repos, run, reorder, canReorder, hintId, created }}
+            {...{ done, sort, me, repos, run, reorder, canReorder, hintId, created, waiting }}
             isFiltering={isFiltering}
             sectionLabel={screenLabel}
             participants={stableParticipants}
@@ -633,7 +654,7 @@ const BacklogRow = memo(function BacklogRow({
                 {blockerLabel(blockers)}
               </span>
             )}
-            {waitingTodos?.length > 0 && <WaitingChip todos={waitingTodos} participants={participants} />}
+            {waitingTodos?.length > 0 && <WaitingChip todos={waitingTodos} participants={participants} meId={me?.id} />}
             {item.choices?.length > 0 && (
               <span className={item.answered_choice ? "chip choice-chip choice-chip-answered" : "chip choice-chip"}>
                 {item.answered_choice ? `✓ ${item.answered_choice}` : `${item.choices.length} choices`}
@@ -694,15 +715,50 @@ const BacklogRow = memo(function BacklogRow({
   );
 });
 
-function WaitingChip({ todos, participants }) {
-  const who = (td) => td.assignee_name || participants.find((p) => p.id === td.assignee_id)?.name || `participant ${td.assignee_id}`;
-  const names = Array.from(new Set(todos.map(who)));
-  const title = todos.map((td) => `Waiting on @${who(td)}: ${td.title}`).join("\n");
+// The "Needs me" toggle (#478) with its live count of matching items.
+function NeedsMeToggle({ on, count, onToggle }) {
   return (
-    <span className="chip waiting-chip" title={title}>
-      Waiting on @{names.join(", @")}
-    </span>
+    <Button
+      variant={on ? "secondary" : "ghost"}
+      size="small"
+      className={on ? "needs-me-toggle needs-me-on" : "needs-me-toggle"}
+      aria-pressed={on}
+      title="Show only the items waiting on you"
+      onClick={onToggle}
+    >
+      <UserCheck aria-hidden="true" />
+      <span className="label">Needs me</span>
+      <span className="count" aria-label={`${count} item${count === 1 ? "" : "s"}`}>
+        {count}
+      </span>
+    </Button>
   );
+}
+
+function NeedsMeEmpty({ onClear }) {
+  return (
+    <div className="backlog-search-empty" role="status">
+      <p className="backlog-search-empty-text">Nothing here needs you right now.</p>
+      <Button variant="secondary" size="small" onClick={onClear}>
+        Show all
+      </Button>
+    </div>
+  );
+}
+
+// useSnoozeClock is the time the "needs me" view is computed at. It moves
+// only when one of the viewer's snoozed TODOs wakes, by one timer for the
+// next expiry, so rows don't re-render every minute (#478).
+function useSnoozeClock(todos, meId) {
+  const [now, setNow] = useState(() => Date.now());
+  const next = nextSnoozeEnd(todos, meId, now);
+  useEffect(() => {
+    if (!next) return undefined;
+    const delay = Math.min(Math.max(0, next - Date.now()) + 50, 2 ** 31 - 1);
+    const timer = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [next]);
+  return now;
 }
 
 function PRChips({ prs, repos }) {

@@ -54,6 +54,12 @@ func TestNormalizeInstructionsAndPath(t *testing.T) {
 	if got, err := NormalizeInstructions("a\r\nb\rc"); err != nil || got != "a\nb\nc" {
 		t.Fatalf("CRLF normalize: got (%q, %v)", got, err)
 	}
+	if MaxInstructionsBytes != 256*1024 {
+		t.Fatalf("MaxInstructionsBytes = %d, want 256 KiB", MaxInstructionsBytes)
+	}
+	if got, err := NormalizeInstructions(strings.Repeat("x", MaxInstructionsBytes)); err != nil || len(got) != MaxInstructionsBytes {
+		t.Fatalf("max-size instructions: got (len %d, %v), want accepted", len(got), err)
+	}
 	if _, err := NormalizeInstructions(strings.Repeat("x", MaxInstructionsBytes+1)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized instructions: got %v, want ErrInvalid", err)
 	}

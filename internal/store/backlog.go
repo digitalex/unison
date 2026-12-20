@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -416,13 +415,16 @@ func compareItemsTitle(a, b Item) int {
 	return cmp.Compare(a.ID, b.ID)
 }
 
-var githubPRRef = regexp.MustCompile(`(?i)^https?://github\.com/([^/]+)/([^/]+)/pull/(\d+)`)
-
 // MatchesBacklogQuery reports whether it matches query by case-insensitive
 // substring against title, body, per-workspace item number (#N / N), or linked
-// pull request URLs and GitHub PR references (owner/repo#N, repo#N, #N). An
-// empty or whitespace-only query matches every item (#413).
-func MatchesBacklogQuery(it Item, query string) bool {
+// pull request URLs and GitHub PR references (owner/repo#N, repo#N, #N) on
+// github.com or *.ghe.com. An empty or whitespace-only query matches every
+// item (#413).
+func MatchesBacklogQuery(it Item, query string) bool { return MatchesBacklogQueryFor(it, query, nil) }
+
+// MatchesBacklogQueryFor is MatchesBacklogQuery with the workspace's
+// recognised pull request hosts (#480).
+func MatchesBacklogQueryFor(it Item, query string, hosts PRHosts) bool {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return true
@@ -443,11 +445,9 @@ func MatchesBacklogQuery(it Item, query string) bool {
 		if strings.Contains(strings.ToLower(raw), q) {
 			return true
 		}
-		if m := githubPRRef.FindStringSubmatch(raw); len(m) == 4 {
-			owner := strings.ToLower(m[1])
-			repo := strings.TrimSuffix(strings.ToLower(m[2]), ".git")
-			ref := owner + "/" + repo + "#" + m[3]
-			if strings.Contains(ref, q) {
+		if ref, ok, err := ParsePRURL(raw, hosts); ok && err == nil {
+			short := strings.ToLower(ref.Owner+"/"+ref.Repo) + "#" + strconv.FormatInt(ref.Number, 10)
+			if strings.Contains(short, q) {
 				return true
 			}
 		}
@@ -458,6 +458,12 @@ func MatchesBacklogQuery(it Item, query string) bool {
 // FilterBacklogItems returns the items matching query in their existing order,
 // without mutating Item.Position (#413).
 func FilterBacklogItems(items []Item, query string) []Item {
+	return FilterBacklogItemsFor(items, query, nil)
+}
+
+// FilterBacklogItemsFor is FilterBacklogItems with the workspace's recognised
+// pull request hosts (#480).
+func FilterBacklogItemsFor(items []Item, query string, hosts PRHosts) []Item {
 	if strings.TrimSpace(query) == "" {
 		if items == nil {
 			return []Item{}
@@ -466,7 +472,7 @@ func FilterBacklogItems(items []Item, query string) []Item {
 	}
 	out := make([]Item, 0, len(items))
 	for _, it := range items {
-		if MatchesBacklogQuery(it, query) {
+		if MatchesBacklogQueryFor(it, query, hosts) {
 			out = append(out, it)
 		}
 	}
@@ -823,6 +829,9 @@ func (s *Store) AnswerItem(ctx context.Context, actor *Participant, id int64, ch
 			if err := closeTodosForItem(t, log, actor, updated); err != nil {
 				return err
 			}
+			if err := resolveFeedbackForItem(t, log, actor, updated); err != nil {
+				return err
+			}
 		}
 		out = updated
 		return nil
@@ -1058,6 +1067,9 @@ func (s *Store) CloseItem(ctx context.Context, actor *Participant, id int64, not
 			return err
 		}
 		if err := closeTodosForItem(t, log, actor, it); err != nil {
+			return err
+		}
+		if err := resolveFeedbackForItem(t, log, actor, it); err != nil {
 			return err
 		}
 		ids, err := queuedIDs(t, it.WorkspaceID, it.SectionID)

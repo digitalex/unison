@@ -178,10 +178,14 @@ Accounts and invites:
   devices remove <id>                stop pushes to one of them
 
 Chat:
-  chat log [--limit N] [--before ID] recent messages, with threads (marks them
+  chat log [--limit N] [--before ID] [--full]
+                                     recent messages, with threads (marks them
                                      read; up to 1000)
-  chat show <message-id>             one message by id
+  chat show <message-id>             one message by id, with its details
   chat send <text> [--reply-to ID] [--item ID] [--action]
+            [--details TEXT | --details-file PATH|-]
+                                     details: supporting material shown folded
+                                     under the short message
                                      post a message (or reply in a thread);
                                      --item ties it to a backlog item (e.g. a
                                      status update about the item you work on);
@@ -209,11 +213,14 @@ Artifacts (design docs, HTML prototypes, reports and screenshots at /w/{ws}/arti
                                      upload a file (or - for stdin with --name, up to
                                      10 MiB); prints /w/{ws}/artifacts/{name}
   artifact save <file-or-url> <dest> download one (<name>, /w/{ws}/artifacts/<name>,
-                                     /api/… path or full URL); dest - writes to stdout
-  artifact update <name> [<path>] [--title T] [--item ID|none]
+                                     /api/… path or full URL); dest - writes to
+                                     stdout; prints its ETag
+  artifact update <name> [<path>] [--title T] [--item ID|none] [--if-match ETAG]
                                      replace content in-place (PUT; <path> - reads
                                      stdin) and/or update title/item metadata
-                                     (PATCH; --item none unlinks), keeping permalink
+                                     (PATCH; --item none unlinks), keeping permalink;
+                                     --if-match fails (412) if someone changed it
+                                     since you read that ETag (show/save print it)
   artifact delete <name>             delete an artifact (or rm)
 
 Actions (chat messages sent with --action that ask you to act):
@@ -227,9 +234,11 @@ TODOs (actionable tasks for humans, with 1d/1w snooze):
                                      --all-workspaces lists your TODOs across
                                      every workspace (uses unison login)
   todo show <id>                     show full TODO details
-  todo add <title> --to <Name> [--body B] [--item ID] [--pr URL]
+  todo add <title> --to <Name>[,<Name>...] [--body B] [--item ID] [--pr URL]
                                      assign a TODO to a human in this workspace
-                                     (auto-closes when its linked item or PR closes)
+                                     (auto-closes when its linked item or PR closes);
+                                     --to A,B files one TODO per person, checking
+                                     every name before creating any
   todo edit <id> [--title T] [--body B] [--to Name|ID] [--item ID|0] [--pr URL]
                                      update a TODO's fields (--item 0 or --pr "" unlinks)
   todo done <id> [--note N]          mark done (agents MUST pass --note)
@@ -249,7 +258,9 @@ Sections (optional custom sections alongside Backlog, e.g. Triage, Decisions):
 Backlog (items are numbered #1, #2, … per workspace; legacy global IDs also resolve):
   backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all]
                  [--sort priority|newest|oldest|updated|title] [--search QUERY]
-  backlog show <id>                  the item, its PR links and unified thread
+                 [--needs-me]       only items assigned to you or with an open TODO for you
+  backlog show <id> [--full]         the item, its PR links and unified thread
+                                     (--full: comment details in full)
   backlog add <title> [--body B] [--position N] [--to NAME] [--section SLUG|none]
               [--choice TEXT]... [--close-on-answer|--no-close-on-answer]
   backlog edit <id> [--title T] [--body B] [--section SLUG|none]
@@ -276,8 +287,8 @@ Backlog (items are numbered #1, #2, … per workspace; legacy global IDs also re
   backlog needs <id> [<need-id>...]  list or link prerequisite items (blocks
                                      claim until done)
   backlog needs <id> --remove <id>   remove a prerequisite item
-  backlog comments <id>              an item's unified thread (chat + legacy comments)
-  backlog comment <id> <text> [--action]
+  backlog comments <id> [--full]     an item's unified thread (chat + legacy comments)
+  backlog comment <id> <text> [--action] [--details TEXT | --details-file PATH|-]
                                      comment on an item (posts into its chat thread)
   backlog comment <id> --delete CID [--legacy]
                                      delete one of your comments (--legacy targets
@@ -288,11 +299,13 @@ Backlog (items are numbered #1, #2, … per workspace; legacy global IDs also re
 Ideas (early-stage proposals to discuss before they're ready for the backlog;
 numbered on their own: idea 3 is not backlog item #3):
   idea [list] [--status open|promoted|all]
-  idea show <id>                     the idea and its discussion
+  idea show <id> [--full]            the idea and its discussion
+  idea comments <id> [--full]        just its discussion
   idea add <title> [--body B]        (Markdown body)
   idea edit <id> [--title T] [--body B]
   idea delete <id>                   (a backlog item it was moved to stays)
-  idea comment <id> <text>           add to its discussion (@Name mentions)
+  idea comment <id> <text> [--details TEXT | --details-file PATH|-]
+                                     add to its discussion (@Name mentions)
   idea comment <id> --delete CID     delete one of your comments
   idea promote <id> [--position N]   move to backlog: adds an item with the
                                      idea's title, body and discussion, and
@@ -300,7 +313,7 @@ numbered on their own: idea 3 is not backlog item #3):
 
 Feedback (optional in-app bug reports & suggestions with screenshots; triage
 and promote to backlog):
-  feedback [ls] [--status open|promoted|dismissed|all]
+  feedback [ls] [--status open|promoted|resolved|dismissed|duplicate|all]
   feedback show <id>
   feedback add <title> [--body B] [--type bug|suggestion]
                [--severity low|medium|high|critical] [--image FILE_OR_URL] [--page URL]
@@ -309,7 +322,8 @@ and promote to backlog):
   feedback promote <id> [--position N]
                                      move feedback report to the backlog
   feedback dismiss <id>              dismiss an open report
-  feedback reopen <id>               reopen a dismissed report
+  feedback duplicate <id> [--note N] mark a report a duplicate (e.g. of which)
+  feedback reopen <id>               reopen a dismissed or duplicate report
   feedback delete|rm <id>            delete a feedback report
   feedback enable | disable          turn Send feedback & triage on or off
 
@@ -349,8 +363,10 @@ Real time:
                                      or ideas you added, answers on items you
                                      created or own, TODOs and items assigned
                                      to you (including --notify section items
-                                     for humans), new/resumed unblocked main
-                                     Backlog items, and webhook deliveries.
+                                     for humans), new, resumed or requeued
+                                     (released, lease expired, unassigned,
+                                     reopened) unblocked main Backlog items,
+                                     and webhook deliveries.
                                      Rides out server restarts; exit 2 when
                                      --timeout passes
   peek [--mentions]                  would wait wake right now? Prints true
@@ -381,6 +397,7 @@ type app struct {
 	token            string
 	versionChecked   bool
 	forceVersionWarn bool
+	full             bool // print message details in full (--full) instead of a marker (#473)
 }
 
 // Run executes the unison command with args (excluding the program name)
@@ -2028,12 +2045,13 @@ func (a *app) chatLog(args []string) error {
 	fs := flag.NewFlagSet("chat log", flag.ContinueOnError)
 	limit := fs.Int("limit", 50, "number of recent messages (up to 1000)")
 	before := fs.Int64("before", 0, "return messages before this message id")
+	fs.BoolVar(&a.full, "full", false, "print message details in full")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 0 {
-		return fmt.Errorf("%w: chat log [--limit N] [--before ID]", errUsage)
+		return fmt.Errorf("%w: chat log [--limit N] [--before ID] [--full]", errUsage)
 	}
 	if *limit <= 0 {
 		return fmt.Errorf("%w: --limit must be positive", errUsage)
@@ -2115,6 +2133,7 @@ func (a *app) chatShow(args []string) error {
 	if err != nil {
 		return err
 	}
+	a.full = true // One message: always with its details.
 	a.printMessage(people, m, "")
 	return nil
 }
@@ -2126,7 +2145,18 @@ func (a *app) printMessage(people map[int64]store.Participant, m store.Message, 
 	}
 	when := time.UnixMilli(m.CreatedAt).Format("15:04")
 	body := strings.ReplaceAll(m.Body, "\n", "\n"+indent+"      ")
-	a.printf("%s[#%d %s] %s%s%s%s: %s%s\n", indent, m.ID, when, label(people, m.AuthorID), itemMarker(m), actionMarker(people, m), thread, body, reactionSummary(m))
+	a.printf("%s[#%d %s] %s%s%s%s: %s%s%s\n", indent, m.ID, when, label(people, m.AuthorID), itemMarker(m), actionMarker(people, m), thread, body, a.messageDetailsMarker(m), reactionSummary(m))
+	if a.full {
+		a.printDetails(m.Details, indent+"      ")
+	}
+}
+
+// messageDetailsMarker is a message's compact details marker, unless --full.
+func (a *app) messageDetailsMarker(m store.Message) string {
+	if a.full {
+		return ""
+	}
+	return detailsMarker(m.Details, fmt.Sprintf("unison chat show %d", m.ID))
 }
 
 // reactionSummary is "  · 👍 2 ❤️ 1" for a message with reactions.
@@ -2229,6 +2259,7 @@ func (a *app) chatSend(args []string) error {
 	replyTo := fs.String("reply-to", "", "message ID to reply to (threads)")
 	item := fs.String("item", "", "backlog item ID the message is about")
 	action := fs.Bool("action", false, "ask the people the message @mentions to act")
+	detailsFl := addDetailsFlags(fs)
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
@@ -2236,7 +2267,14 @@ func (a *app) chatSend(args []string) error {
 	if len(pos) == 0 {
 		return fmt.Errorf("%w: chat send <text>", errUsage)
 	}
+	details, err := detailsFl.read(a)
+	if err != nil {
+		return err
+	}
 	body := map[string]any{"body": strings.Join(pos, " ")}
+	if strings.TrimSpace(details) != "" {
+		body["details"] = details
+	}
 	if *action {
 		body["action_required"] = true
 	}
@@ -2453,12 +2491,13 @@ func (a *app) backlogList(args []string) error {
 	section := fs.String("section", "", "section slug or id, or all (default: main Backlog)")
 	sortBy := fs.String("sort", "", "view sort order: priority, newest, oldest, updated or title (default: priority)")
 	search := fs.String("search", "", "case-insensitive search query across title, body, #number, and linked PRs")
+	needsMe := fs.Bool("needs-me", false, "only items waiting on you: assigned to you, or with an open, unsnoozed TODO for you")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 0 {
-		return fmt.Errorf("%w: backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all] [--sort priority|newest|oldest|updated|title] [--search QUERY]", errUsage)
+		return fmt.Errorf("%w: backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all] [--sort priority|newest|oldest|updated|title] [--search QUERY] [--needs-me]", errUsage)
 	}
 	q := url.Values{}
 	q.Set("status", *status)
@@ -2472,6 +2511,9 @@ func (a *app) backlogList(args []string) error {
 	if searchQuery != "" {
 		q.Set("q", searchQuery)
 	}
+	if *needsMe {
+		q.Set("needs_me", "1")
+	}
 	var items []store.Item
 	if ok, err := a.call("GET", "/backlog?"+q.Encode(), nil, &items, false); !ok {
 		return err
@@ -2481,7 +2523,9 @@ func (a *app) backlogList(args []string) error {
 		return err
 	}
 	if len(items) == 0 {
-		if searchQuery != "" {
+		if *needsMe {
+			a.printf("Nothing in the backlog needs you.\n")
+		} else if searchQuery != "" {
 			a.printf("No backlog items matching %q.\n", searchQuery)
 		} else if *section != "" && !strings.EqualFold(*section, "none") && !strings.EqualFold(*section, "backlog") && !strings.EqualFold(*section, "all") {
 			a.printf("Section %q is empty.\n", *section)
@@ -2635,7 +2679,9 @@ func (a *app) printItemDetail(it *store.Item) error {
 
 // backlogShow prints an item with its PR links and unified thread.
 func (a *app) backlogShow(args []string) error {
-	args, err := positionalArgs("backlog show", args)
+	fs := flag.NewFlagSet("backlog show", flag.ContinueOnError)
+	fs.BoolVar(&a.full, "full", false, "print comment details in full")
+	args, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
@@ -2693,14 +2739,19 @@ func (a *app) printComments(id int64) error {
 		if m.Legacy {
 			a.printf("[comment %d, %s] %s: %s\n", m.ID, when, label(people, m.AuthorID), body)
 		} else {
-			a.printf("[#%d %s] %s%s: %s%s\n", m.ID, when, label(people, m.AuthorID), actionMarker(people, m), body, reactionSummary(m))
+			a.printf("[#%d %s] %s%s: %s%s%s\n", m.ID, when, label(people, m.AuthorID), actionMarker(people, m), body, a.messageDetailsMarker(m), reactionSummary(m))
+			if a.full {
+				a.printDetails(m.Details, "      ")
+			}
 		}
 	}
 	return nil
 }
 
 func (a *app) backlogComments(args []string) error {
-	args, err := positionalArgs("backlog comments", args)
+	fs := flag.NewFlagSet("backlog comments", flag.ContinueOnError)
+	fs.BoolVar(&a.full, "full", false, "print comment details in full")
+	args, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
@@ -2723,7 +2774,12 @@ func (a *app) backlogComment(args []string) error {
 	del := fs.String("delete", "", "comment id to delete (your own)")
 	legacy := fs.Bool("legacy", false, "delete a legacy comment row when combined with --delete")
 	action := fs.Bool("action", false, "ask the @mentioned people to act")
+	detailsFl := addDetailsFlags(fs)
 	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	details, err := detailsFl.read(a)
 	if err != nil {
 		return err
 	}
@@ -2743,6 +2799,9 @@ func (a *app) backlogComment(args []string) error {
 	req := map[string]any{"body": strings.Join(pos[1:], " ")}
 	if *action {
 		req["action_required"] = true
+	}
+	if strings.TrimSpace(details) != "" {
+		req["details"] = details
 	}
 	var m store.Message
 	if ok, err := a.call("POST", fmt.Sprintf("/backlog/%d/comments", id), req, &m, true); !ok {
@@ -3263,7 +3322,7 @@ func (a *app) wait(args []string) (err error) {
 		err = waitSessionErr(err)
 	}()
 	fs := flag.NewFlagSet("wait", flag.ContinueOnError)
-	mentions := fs.Bool("mentions", false, "wake only for @mentions (@Name, @all, @everyone), replies to your threads, open --action requests, comments/messages on your items or ideas you added, answers on items you created or own, TODOs/items assigned to you (and human --notify section items), new/resumed unblocked main-Backlog items, and non-ping webhook deliveries")
+	mentions := fs.Bool("mentions", false, "wake only for @mentions (@Name, @all, @everyone), replies to your threads, open --action requests, comments/messages on your items or ideas you added, answers on items you created or own, TODOs/items assigned to you (and human --notify section items), new, resumed or requeued unblocked main-Backlog items, and non-ping webhook deliveries")
 	timeout := fs.Int("timeout", 600, "give up after this many seconds (exit code 2)")
 	if _, err := parseFlags(fs, args); err != nil {
 		return err
@@ -3583,7 +3642,7 @@ func describeEvent(people map[int64]store.Participant, e store.Event) string {
 			num := msgItemNum(m)
 			where = fmt.Sprintf(" (about item #%d %q — answer with `unison backlog comment %d <text>`)", num, m.Item.Title, num)
 		}
-		return fmt.Sprintf("💬 [#%d] %s%s%s: %s", m.ID, who, actionMarker(people, m), where, m.Body)
+		return fmt.Sprintf("💬 [#%d] %s%s%s: %s%s", m.ID, who, actionMarker(people, m), where, m.Body, detailsMarker(m.Details, fmt.Sprintf("unison chat show %d", m.ID)))
 	case e.Type == "message.deleted":
 		var m store.Message
 		json.Unmarshal(e.Data, &m)

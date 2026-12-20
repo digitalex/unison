@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -40,6 +41,7 @@ type Artifact struct {
 	MimeType      string        `json:"mime_type"`
 	Size          int64         `json:"size"`
 	SHA256        string        `json:"sha256"`
+	ETag          string        `json:"etag"` // strong HTTP ETag of the content: the quoted SHA256
 	ItemID        *int64        `json:"item_id,omitempty"`
 	ItemNumber    int64         `json:"item_number,omitempty"`
 	Item          *ArtifactItem `json:"item,omitempty"`
@@ -70,6 +72,25 @@ type ArtifactPatch struct {
 	Title  *string
 	ItemID *int64
 	Data   *[]byte
+	// IfMatch, when non-nil, makes the update conditional (HTTP If-Match,
+	// RFC 9110): it applies only if the artifact's current SHA256 is one of
+	// these, or the list holds "*"; otherwise UpdateArtifact returns
+	// ErrPreconditionFailed. An empty non-nil list never matches.
+	IfMatch []string
+}
+
+// matches reports whether the artifact's current content hash satisfies
+// the patch's If-Match precondition.
+func (p ArtifactPatch) matches(sha256 string) bool {
+	if p.IfMatch == nil {
+		return true
+	}
+	for _, v := range p.IfMatch {
+		if v == "*" || v == sha256 {
+			return true
+		}
+	}
+	return false
 }
 
 // ArtifactURL returns the SPA viewer permalink for an artifact.
@@ -82,7 +103,11 @@ func ArtifactRawURL(wsID, name string) string {
 	return "/api/workspaces/" + wsID + "/artifacts/" + url.PathEscape(name)
 }
 
+// ArtifactETag returns the strong HTTP ETag for content with this SHA-256.
+func ArtifactETag(sha256 string) string { return `"` + sha256 + `"` }
+
 func (a *Artifact) fill() {
+	a.ETag = ArtifactETag(a.SHA256)
 	a.URL = ArtifactURL(a.WorkspaceID, a.Name)
 	a.RawURL = ArtifactRawURL(a.WorkspaceID, a.Name)
 }
@@ -333,6 +358,9 @@ func (s *Store) UpdateArtifact(ctx context.Context, actor *Participant, name str
 		if err != nil {
 			return err
 		}
+		if !p.matches(cur.SHA256) {
+			return preconditionFailed(cur)
+		}
 		title := cur.Title
 		if p.Title != nil {
 			title, err = cleanArtifactTitle(*p.Title, cur.Name)
@@ -359,19 +387,38 @@ func (s *Store) UpdateArtifact(ctx context.Context, actor *Participant, name str
 		}
 
 		nextVersion := cur.Version + 1
+		// A conditional update is a compare-and-swap on the content hash it
+		// checked, so a writer that raced in between that read and this write
+		// is not clobbered (READ COMMITTED re-checks the WHERE clause against
+		// the newest row). Unconditional updates stay last-write-wins.
+		where, args := ` WHERE id = ?`, []any{cur.ID}
+		if p.IfMatch != nil && !slices.Contains(p.IfMatch, "*") {
+			where, args = ` WHERE id = ? AND sha256 = ?`, []any{cur.ID, cur.SHA256}
+		}
+		var res sql.Result
 		if p.Data != nil {
 			data := *p.Data
 			mimeType := DetectArtifactMimeType(cur.Name, data)
 			sum := artifactSHA256(data)
-			if _, err := t.Exec(`UPDATE artifacts SET title = ?, mime_type = ?, size = ?, sha256 = ?, data = ?, item_id = ?, updated_by = ?, updated_at = ?, version = ? WHERE id = ?`,
-				title, mimeType, int64(len(data)), sum, data, itemID, actor.ID, log.now, nextVersion, cur.ID); err != nil {
-				return err
-			}
+			res, err = t.Exec(`UPDATE artifacts SET title = ?, mime_type = ?, size = ?, sha256 = ?, data = ?, item_id = ?, updated_by = ?, updated_at = ?, version = ?`+where,
+				append([]any{title, mimeType, int64(len(data)), sum, data, itemID, actor.ID, log.now, nextVersion}, args...)...)
 		} else {
-			if _, err := t.Exec(`UPDATE artifacts SET title = ?, item_id = ?, updated_by = ?, updated_at = ?, version = ? WHERE id = ?`,
-				title, itemID, actor.ID, log.now, nextVersion, cur.ID); err != nil {
+			res, err = t.Exec(`UPDATE artifacts SET title = ?, item_id = ?, updated_by = ?, updated_at = ?, version = ?`+where,
+				append([]any{title, itemID, actor.ID, log.now, nextVersion}, args...)...)
+		}
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			// Only a conditional update can miss: the row exists (we read it
+			// in this transaction) but its hash moved on.
+			now, err := getArtifactMetaTx(t, actor.WorkspaceID, cur.Name)
+			if err != nil {
 				return err
 			}
+			return preconditionFailed(now)
 		}
 
 		out, err = getArtifactMetaTx(t, actor.WorkspaceID, cur.Name)
@@ -384,6 +431,11 @@ func (s *Store) UpdateArtifact(ctx context.Context, actor *Participant, name str
 		return nil, nil, err
 	}
 	return out, evs, nil
+}
+
+func preconditionFailed(cur *Artifact) error {
+	return fmt.Errorf("%w: artifact %q has changed (current ETag %s, version %d); fetch it again and reapply your change",
+		ErrPreconditionFailed, cur.Name, ArtifactETag(cur.SHA256), cur.Version)
 }
 
 // ListArtifacts lists artifact metadata in wsID (without raw bytes), ordered

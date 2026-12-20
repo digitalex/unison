@@ -4,6 +4,7 @@ import {
   INITIAL_ME_STATE,
   createAccountLoader,
   isAbortError,
+  isChatVisible,
   meStateOnError,
   meStateOnJoined,
   meStateOnLoaded,
@@ -127,4 +128,16 @@ test("createAccountLoader ignores AbortError and stale out-of-order responses", 
   assert.equal(states[0].ready, true);
   assert.deepEqual(states[0].user, { id: 1, display_name: "Alex" });
   assert.equal(isAbortError({ name: "AbortError" }), true);
+});
+
+test("isChatVisible is true only when the chat view renders for a joined participant (#433)", () => {
+  const joined = meStateOnLoaded(participant);
+  const base = { accountReady: true, gate: null, workspace: ws, meState: joined };
+  assert.equal(isChatVisible("chat", base), true);
+  assert.equal(isChatVisible("backlog", base), false);
+  assert.equal(isChatVisible("chat", { ...base, accountReady: false }), false);
+  assert.equal(isChatVisible("chat", { ...base, workspace: null }), false);
+  assert.equal(isChatVisible("chat", { ...base, gate: { code: 403, message: "join first" } }), false);
+  assert.equal(isChatVisible("chat", { ...base, meState: INITIAL_ME_STATE }), false);
+  assert.equal(isChatVisible("chat", { ...base, meState: meStateOnUnjoined() }), false);
 });
