@@ -908,3 +908,29 @@ test("Markdown auto-links pull request references from the workspace's repositor
   assert.equal(markdownPropsEqual({ ...a, text: "PR #1" }, { ...a, text: "PR #1", prContext: {} }), false);
   assert.equal(markdownPropsEqual({ ...a, text: "/pull/1" }, { ...a, text: "/pull/1", prContext: {} }), false);
 });
+
+test("Markdown renders <details>/<summary> blocks safely, falling back to literal text (#474)", () => {
+  const md = (text) => renderWithTheme(React.createElement(Markdown, { text }));
+  const html = md("Intro\n<details>\n<summary>Full **benchmark** table</summary>\n\n| run | p50 |\n| --- | --- |\n| a | 12 |\n\n</details>\nOutro");
+  assert.match(html, /<p class="md-p">Intro<\/p><details class="md-details"><summary class="md-details-summary"><svg[^>]*md-details-chevron[^>]*>.*?<\/svg><span>Full <strong>benchmark<\/strong> table<\/span><\/summary><div class="md-details-body"><div class="md-table-wrap"/);
+  assert.match(html, /<\/table><\/div><\/div><\/details><p class="md-p">Outro<\/p>/);
+  assert.doesNotMatch(html, /&lt;details/);
+
+  assert.match(md("<details open>\nshown\n</details>"), /<details class="md-details" open="">/);
+  assert.match(md("<details>\nbody\n</details>"), /<span>Details<\/span>/);
+  assert.match(md("<details>\n<details>\ninner\n</details>\n</details>"), /md-details-body"><details class="md-details">/);
+
+  // Unclosed or attribute-carrying tags stay literal and nothing after is lost.
+  const unclosed = md("<details>\n<summary>S</summary>\n\nkept text");
+  assert.doesNotMatch(unclosed, /<details/);
+  assert.match(unclosed, /&lt;details&gt;/);
+  assert.match(unclosed, /kept text/);
+  const attr = md('<details class="x">\nbody\n</details>\n\nafter');
+  assert.doesNotMatch(attr, /<details/);
+  assert.match(attr, /&lt;details class=&quot;x&quot;&gt;/);
+  assert.match(attr, /after/);
+
+  // Code fences and inline code are untouched.
+  assert.doesNotMatch(md("```\n<details>\nx\n</details>\n```"), /<details/);
+  assert.doesNotMatch(md("Use `<details>` here"), /<details/);
+});
