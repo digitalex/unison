@@ -899,6 +899,14 @@ func (s *Server) listBacklog(w http.ResponseWriter, r *http.Request) {
 				list = store.FilterBacklogItemsFor(list, query, hosts)
 			}
 		}
+		if err == nil && q.Get("needs_me") != "" {
+			// Items waiting on the caller (#478); a viewer who hasn't joined is waited on by nothing.
+			if p := viewer(r).participant; p == nil {
+				list = []store.Item{}
+			} else {
+				list, err = s.store.FilterItemsNeedingYou(r.Context(), r.PathValue("ws"), list, p)
+			}
+		}
 		err = store.SortBacklogItems(list, sortBy)
 	}
 	s.respond(w, http.StatusOK, list, evs, err)
