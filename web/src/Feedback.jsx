@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Archive, ArrowRight, Bug, Image as ImageIcon, Lightbulb, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, ArrowRight, Bug, Copy, Image as ImageIcon, Lightbulb, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { getToken } from "./api.js";
 import { ago, itemNum, name, submitOnModEnter, useStableParticipants } from "./backlogFormat.js";
+import { CollapsibleGroupHead } from "./backlogView.jsx";
+import { FEEDBACK_STATUS_LABELS, groupFeedback, withFeedback } from "./feedbackGroups.js";
 import { FEEDBACK_KINDS, FEEDBACK_SEVERITIES } from "./FeedbackDialog.jsx";
 import { imagePath } from "./images.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
@@ -15,13 +17,11 @@ import Field from "./ui/Field.jsx";
 import { Input } from "./ui/Input.jsx";
 import ScreenHead from "./ui/ScreenHead.jsx";
 
-const STATUS_ORDER = { open: 0, promoted: 1, dismissed: 2 };
-
 const STATUS_FILTERS = [
-  { id: "open", label: "Open" },
-  { id: "promoted", label: "Moved" },
-  { id: "dismissed", label: "Dismissed" },
   { id: "all", label: "All" },
+  { id: "open", label: "Open" },
+  { id: "active", label: "In progress" },
+  { id: "closed", label: "Closed" },
 ];
 
 const SEVERITY_LABELS = {
@@ -31,26 +31,16 @@ const SEVERITY_LABELS = {
   critical: "Critical",
 };
 
-// withFeedback returns list with f inserted or replaced in store.ListFeedback order.
-export function withFeedback(list, f) {
-  return [...list.filter((x) => x.id !== f.id), f].sort((a, b) => {
-    const sa = STATUS_ORDER[a.status] ?? 2;
-    const sb = STATUS_ORDER[b.status] ?? 2;
-    if (sa !== sb) return sa - sb;
-    const ta = a.status === "promoted" ? a.promoted_at || a.created_at : a.created_at;
-    const tb = b.status === "promoted" ? b.promoted_at || b.created_at : b.created_at;
-    return tb - ta || b.id - a.id;
-  });
-}
+export { withFeedback };
 
-function ItemChip({ id }) {
+function ItemChip({ id, title = `Moved to the backlog as #${id}` }) {
   const link = itemLink(id);
   const onClick = (e) => {
     e.stopPropagation();
     link.onClick(e);
   };
   return (
-    <a className="chip idea-item-chip" href={link.href} onClick={onClick} title={`Moved to the backlog as #${id}`}>
+    <a className="chip idea-item-chip" href={link.href} onClick={onClick} title={title}>
       <ArrowRight aria-hidden="true" />#{id}
     </a>
   );
@@ -97,7 +87,8 @@ function feedbackFromURL() {
 }
 
 export default function Feedback({ workspaceId, feedback, feedbackLoaded = true, setFeedback, participants, call, onError, head, error, onOpenSendFeedback }) {
-  const [filter, setFilter] = useState("open");
+  const [filter, setFilter] = useState("all");
+  const [closedOpen, setClosedOpen] = useState(false);
   const [openedId, setOpenedIdState] = useState(feedbackFromURL);
   const seenFeedback = useRef(null);
   const setOpenedId = useCallback((next) => {
@@ -152,24 +143,14 @@ export default function Feedback({ workspaceId, feedback, feedbackLoaded = true,
     return () => clearTimeout(t);
   }, [moved]);
 
-  const openList = feedback.filter((f) => f.status === "open");
-  const promotedList = feedback.filter((f) => f.status === "promoted");
-  const dismissedList = feedback.filter((f) => f.status === "dismissed");
-
-  const visible =
-    filter === "open"
-      ? openList
-      : filter === "promoted"
-        ? promotedList
-        : filter === "dismissed"
-          ? dismissedList
-          : feedback;
+  const groups = groupFeedback(feedback);
+  const visible = filter === "all" ? feedback : groups[filter];
 
   const renderRow = (f) => {
     const KindIcon = f.kind === "suggestion" ? Lightbulb : Bug;
     const promotedNum = f.promoted_item_number || f.promoted_item_id;
     return (
-      <div key={f.id} className={f.status === "dismissed" ? "item feedback-row feedback-row-dismissed" : "item feedback-row"}>
+      <div key={f.id} className={groups.closed.includes(f) ? `item feedback-row feedback-row-closed feedback-row-${f.status}` : "item feedback-row"}>
         <div
           className="row"
           onClick={(e) => {
@@ -182,6 +163,7 @@ export default function Feedback({ workspaceId, feedback, feedbackLoaded = true,
           </span>
           <button type="button" className="row-title" aria-haspopup="dialog">
             {f.title}
+            {f.resolution_note && <span className="row-close-note"> — {f.resolution_note}</span>}
           </button>
           <span className={`chip feedback-severity feedback-severity-${f.severity}`}>
             {SEVERITY_LABELS[f.severity] || f.severity}
@@ -193,7 +175,8 @@ export default function Feedback({ workspaceId, feedback, feedbackLoaded = true,
           )}
           <span className="item-reporter">by {name(stableParticipants, f.created_by)}</span>
           {f.status === "promoted" && promotedNum && <ItemChip id={promotedNum} />}
-          {f.status === "dismissed" && <span className="chip">dismissed</span>}
+          {f.status === "resolved" && promotedNum && <ItemChip id={promotedNum} title={`Resolved when #${promotedNum} closed`} />}
+          {groups.closed.includes(f) && <span className="chip">{FEEDBACK_STATUS_LABELS[f.status].toLowerCase()}</span>}
           <span className="meta" title={new Date(f.created_at).toLocaleString()}>
             {ago(f.created_at)}
           </span>
@@ -209,14 +192,7 @@ export default function Feedback({ workspaceId, feedback, feedbackLoaded = true,
         tools={
           <div className="seg view-switch" role="group" aria-label="Filter feedback">
             {STATUS_FILTERS.map((f) => {
-              const count =
-                f.id === "open"
-                  ? openList.length
-                  : f.id === "promoted"
-                    ? promotedList.length
-                    : f.id === "dismissed"
-                      ? dismissedList.length
-                      : feedback.length;
+              const count = f.id === "all" ? feedback.length : groups[f.id].length;
               return (
                 <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
                   {f.label}
@@ -253,31 +229,33 @@ export default function Feedback({ workspaceId, feedback, feedbackLoaded = true,
               <h3 className="group-head">
                 <span className="status open" />
                 Open
-                <span className="count">{openList.length}</span>
+                <span className="count">{groups.open.length}</span>
               </h3>
-              {openList.length === 0 ? (
-                <p className="empty-row">No open feedback reports.</p>
+              {groups.open.length === 0 ? (
+                <p className="empty-row">No open feedback to triage. Use Send feedback to report a bug or suggestion with a screenshot.</p>
               ) : (
-                openList.map(renderRow)
+                groups.open.map(renderRow)
               )}
-              {promotedList.length > 0 && (
+              {groups.active.length > 0 && (
                 <>
                   <h3 className="group-head">
-                    <span className="status done" />
-                    Moved to backlog
-                    <span className="count">{promotedList.length}</span>
+                    <span className="status in_progress" />
+                    In progress
+                    <span className="count">{groups.active.length}</span>
                   </h3>
-                  {promotedList.map(renderRow)}
+                  {groups.active.map(renderRow)}
                 </>
               )}
-              {dismissedList.length > 0 && (
+              {groups.closed.length > 0 && (
                 <>
-                  <h3 className="group-head">
-                    <span className="status paused" />
-                    Dismissed
-                    <span className="count">{dismissedList.length}</span>
-                  </h3>
-                  {dismissedList.map(renderRow)}
+                  <CollapsibleGroupHead
+                    expanded={closedOpen}
+                    onToggle={() => setClosedOpen((v) => !v)}
+                    status="done"
+                    label="Closed"
+                    count={groups.closed.length}
+                  />
+                  {closedOpen && groups.closed.map(renderRow)}
                 </>
               )}
             </>
@@ -285,7 +263,9 @@ export default function Feedback({ workspaceId, feedback, feedbackLoaded = true,
             <p className="empty-row">
               {filter === "open"
                 ? "No open feedback to triage. Use Send feedback to report a bug or suggestion with a screenshot."
-                : `No ${filter === "promoted" ? "moved" : "dismissed"} feedback reports.`}
+                : filter === "active"
+                  ? "No feedback reports in progress."
+                  : "No closed feedback reports."}
             </p>
           ) : (
             visible.map(renderRow)
@@ -316,7 +296,11 @@ function FeedbackDetailDialog({ workspaceId, report, participants, run, saved, r
   const [busy, setBusy] = useState(false);
 
   const isPromoted = report.status === "promoted";
+  const isResolved = report.status === "resolved";
   const isDismissed = report.status === "dismissed";
+  const isDuplicate = report.status === "duplicate";
+  const [duplicating, setDuplicating] = useState(false);
+  const [duplicateNote, setDuplicateNote] = useState("");
   const KindIcon = report.kind === "suggestion" ? Lightbulb : Bug;
 
   const promote = async () => {
@@ -331,9 +315,20 @@ function FeedbackDetailDialog({ workspaceId, report, participants, run, saved, r
 
   const toggleDismiss = async () => {
     setBusy(true);
-    const updated = await run("POST", `${path}/${isDismissed ? "reopen" : "dismiss"}`);
+    const updated = await run("POST", `${path}/${isDismissed || isDuplicate ? "reopen" : "dismiss"}`);
     setBusy(false);
     if (updated) saved(updated);
+  };
+
+  const markDuplicate = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    const updated = await run("POST", `${path}/duplicate`, { note: duplicateNote });
+    setBusy(false);
+    if (updated) {
+      saved(updated);
+      setDuplicating(false);
+    }
   };
 
   const remove = async () => {
@@ -343,7 +338,7 @@ function FeedbackDetailDialog({ workspaceId, report, participants, run, saved, r
     }
   };
 
-  const statusText = isPromoted ? "Moved to backlog" : isDismissed ? "Dismissed" : "Open";
+  const statusText = FEEDBACK_STATUS_LABELS[report.status] || report.status;
   const facts = [
     ["Type", report.kind === "suggestion" ? "Suggestion" : "Bug"],
     [
@@ -358,7 +353,7 @@ function FeedbackDetailDialog({ workspaceId, report, participants, run, saved, r
   if (report.page_url) {
     facts.push(["Page", <code>{report.page_url}</code>]);
   }
-  if (isPromoted) {
+  if (isPromoted || isResolved) {
     const promotedNum = report.promoted_item_number || report.promoted_item_id;
     facts.push([
       "Moved",
@@ -368,6 +363,9 @@ function FeedbackDetailDialog({ workspaceId, report, participants, run, saved, r
         {report.promoted_by ? ` by ${name(participants, report.promoted_by)}` : ""}
       </>,
     ]);
+  }
+  if (report.resolution_note) {
+    facts.push([isResolved ? "Resolution" : "Note", <MemoMarkdown text={report.resolution_note} />]);
   }
 
   return (
@@ -423,8 +421,24 @@ function FeedbackDetailDialog({ workspaceId, report, participants, run, saved, r
         ))}
       </dl>
 
+      {duplicating && (
+        <form className="form feedback-duplicate-form" onSubmit={markDuplicate}>
+          <Field label="Duplicate of (optional)">
+            <Input autoFocus value={duplicateNote} placeholder="e.g. same as feedback 12" onChange={(e) => setDuplicateNote(e.target.value)} />
+          </Field>
+          <div className="actions-row">
+            <Button type="button" variant="ghost" onClick={() => setDuplicating(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={busy}>
+              Mark duplicate
+            </Button>
+          </div>
+        </form>
+      )}
+
       <div className="item-actions">
-        {!isPromoted && (
+        {!isPromoted && !isResolved && !isDuplicate && (
           <Button
             variant="primary"
             onClick={promote}
@@ -435,10 +449,16 @@ function FeedbackDetailDialog({ workspaceId, report, participants, run, saved, r
             Move to backlog
           </Button>
         )}
-        {!isPromoted && (
+        {!isPromoted && !isResolved && (
           <Button onClick={toggleDismiss} disabled={busy}>
-            {isDismissed ? <RotateCcw aria-hidden="true" /> : <Archive aria-hidden="true" />}
-            {isDismissed ? "Reopen" : "Dismiss"}
+            {isDismissed || isDuplicate ? <RotateCcw aria-hidden="true" /> : <Archive aria-hidden="true" />}
+            {isDismissed || isDuplicate ? "Reopen" : "Dismiss"}
+          </Button>
+        )}
+        {report.status === "open" && !duplicating && (
+          <Button onClick={() => setDuplicating(true)} disabled={busy} title="Close this report as a duplicate of another">
+            <Copy aria-hidden="true" />
+            Duplicate
           </Button>
         )}
         <span className="spacer" />

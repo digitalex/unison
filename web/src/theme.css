@@ -7109,6 +7109,49 @@ button.md-mention-chip.md-mention-me:hover {
   font-weight: var(--weight-ui-medium);
 }
 
+/* Waiting on the viewer (#478): the accent tone, so "Needs you" stands
+   apart from items that wait on someone else. */
+.waiting-chip-mine {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--panel);
+}
+
+/* The Backlog header's "Needs me" toggle (#478) and its count. */
+.needs-me-toggle {
+  flex: none;
+  gap: var(--space-xxs);
+  white-space: nowrap;
+}
+
+.needs-me-toggle .count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-s);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: var(--size-xxs, 11px);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+
+.needs-me-toggle.needs-me-on {
+  box-shadow: inset 0 0 0 var(--border-s) color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.needs-me-toggle.needs-me-on .count {
+  background: var(--accent);
+  color: var(--panel);
+}
+
+/* Narrow desktop widths: the toggle keeps its icon and count. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .needs-me-toggle .label {
+    display: none;
+  }
+}
+
 .blocker-chip {
   background: var(--surface-muted);
   box-shadow: inset 0 0 0 var(--border-s) var(--border-strong);
@@ -7373,8 +7416,14 @@ button.md-mention-chip.md-mention-me:hover {
   font-size: var(--size-xxs);
 }
 
-.feedback-row-dismissed {
+.feedback-row-dismissed,
+.feedback-row-duplicate {
   opacity: 0.65;
+}
+
+/* Marking a report a duplicate (#476): an inline note field above the actions. */
+.feedback-duplicate-form {
+  margin-top: var(--space-s);
 }
 
 .chip.feedback-severity-high {
@@ -7497,4 +7546,100 @@ button.md-mention-chip.md-mention-me:hover {
   border-radius: var(--radius-l, 12px);
   box-shadow: var(--shadow-m, 0 8px 24px rgba(0, 0, 0, 0.16));
   font-size: var(--size-s);
+}
+
+/* Message details (#473): supporting material folded under a message's or
+   comment's body, a native <details> so find-in-page can open it. */
+.msg-details {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: var(--space-xxs);
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+}
+
+.msg-details-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  padding: 2px var(--space-xs);
+  border-radius: var(--radius-s);
+  color: var(--text-secondary);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-ui-medium);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.msg-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.msg-details-summary:hover {
+  color: var(--text);
+}
+
+.msg-details-summary:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: -2px;
+}
+
+.msg-details-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transition: transform var(--motion-duration, 160ms) var(--motion-easing, ease);
+}
+
+.msg-details[open] > .msg-details-summary .msg-details-chevron {
+  transform: rotate(90deg);
+}
+
+.msg-details-count {
+  color: var(--text-muted);
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+  max-height: 480px;
+  overflow: auto;
+  padding: 0 var(--space-xs) var(--space-xs) calc(var(--space-xs) + 14px + var(--space-xxs));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-details-chevron {
+    transition: none;
+  }
+}
+
+/* The item-thread composer's "+ Details" drawer (#473). */
+.details-toggle {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--size-xs);
+}
+
+.details-toggle.on {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.item-thread-details-input {
+  margin-top: var(--space-xxs);
+  font-family: var(--font-mono);
+  font-size: var(--size-xs);
+}
+
+@media print {
+  .msg-details-body {
+    max-height: none;
+    overflow: visible;
+  }
 }

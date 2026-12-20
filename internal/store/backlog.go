@@ -829,6 +829,9 @@ func (s *Store) AnswerItem(ctx context.Context, actor *Participant, id int64, ch
 			if err := closeTodosForItem(t, log, actor, updated); err != nil {
 				return err
 			}
+			if err := resolveFeedbackForItem(t, log, actor, updated); err != nil {
+				return err
+			}
 		}
 		out = updated
 		return nil
@@ -1064,6 +1067,9 @@ func (s *Store) CloseItem(ctx context.Context, actor *Participant, id int64, not
 			return err
 		}
 		if err := closeTodosForItem(t, log, actor, it); err != nil {
+			return err
+		}
+		if err := resolveFeedbackForItem(t, log, actor, it); err != nil {
 			return err
 		}
 		ids, err := queuedIDs(t, it.WorkspaceID, it.SectionID)

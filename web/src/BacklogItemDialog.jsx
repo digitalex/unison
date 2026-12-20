@@ -4,6 +4,7 @@ import { ArtifactTypeIcon, UploadArtifactDialog, formatArtifactSize, withArtifac
 import { STATUS_LABELS, ago, blockerTitle, blockersOf, hoursLeft, itemNum, name, submitOnModEnter, useStableParticipants } from "./backlogFormat.js";
 import { ActionLine, REACTIONS, Reactions, withDone, withReaction } from "./Chat.jsx";
 import { MemoMarkdown } from "./Markdown.jsx";
+import MessageDetails from "./MessageDetails.jsx";
 import { itemHref, itemLink, messageLink, spaLink, threadLink } from "./nav.js";
 import { assignableParticipants } from "./participants.js";
 import { RecurringMarker } from "./Recurring.jsx";
@@ -958,6 +959,7 @@ const ThreadEntryRow = memo(function ThreadEntryRow({
       <div className="comment-body">
         <MemoMarkdown text={m.body} currentItemNumber={itemNumber} />
       </div>
+      <MessageDetails details={m.details} currentItemNumber={itemNumber} />
       {isChat && m.action_required && (
         <ActionLine message={m} participants={participants} me={me} asksMe={asksMe} needsMe={needsMe} onDone={(done) => onDone(m, done)} />
       )}
@@ -1014,6 +1016,8 @@ const ThreadEntryRow = memo(function ThreadEntryRow({
 // list or re-parses Markdown on every keystroke (#181).
 function ItemThreadComposer({ onSend, mentionPrefill, onMentionConsumed }) {
   const [text, setText] = useState("");
+  const [details, setDetails] = useState("");
+  const [detailsOpen, setDetailsOpen] = useState(false); // the "+ Details" drawer (#473)
   const [needsAction, setNeedsAction] = useState(false);
   const inputRef = useRef(null);
   const canAsk = /@\S/.test(text);
@@ -1034,12 +1038,17 @@ function ItemThreadComposer({ onSend, mentionPrefill, onMentionConsumed }) {
     e.preventDefault();
     if (!text.trim()) return;
     const sent = text;
+    const sentDetails = details;
     const ask = needsAction && canAsk;
     setText("");
+    setDetails("");
     setNeedsAction(false);
-    const ok = await onSend(sent, ask);
-    if (!ok) {
+    const ok = await onSend(sent, ask, sentDetails);
+    if (ok) {
+      setDetailsOpen(false);
+    } else {
       setText((t) => t || sent);
+      setDetails((d) => d || sentDetails);
       setNeedsAction(ask);
     }
   };
@@ -1053,7 +1062,26 @@ function ItemThreadComposer({ onSend, mentionPrefill, onMentionConsumed }) {
         onChange={(e) => setText(e.target.value)}
         placeholder="Add to thread…  @Name to mention, paste/drop images, ⌘/Ctrl+Enter to send"
       />
+      {detailsOpen && (
+        <MentionTextarea
+          rows={4}
+          aria-label="Details"
+          className="item-thread-details-input"
+          value={details}
+          onChange={(e) => setDetails(e.target.value)}
+          placeholder="Details: logs, diffs, tables… shown folded under the comment"
+        />
+      )}
       <div className="item-thread-composer-foot">
+        <button
+          type="button"
+          className={detailsOpen ? "chip details-toggle on" : "chip details-toggle"}
+          aria-expanded={detailsOpen}
+          title="Add supporting material, shown folded under the comment"
+          onClick={() => setDetailsOpen(!detailsOpen)}
+        >
+          {detailsOpen ? "− Details" : "+ Details"}
+        </button>
         {canAsk ? (
           <button
             type="button"
@@ -1128,17 +1156,20 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
   }, [entries, messages, item.id]);
 
   const sendComment = useCallback(
-    async (sent, actionRequired) => {
+    async (sent, actionRequired, details = "") => {
       const temp = {
         id: `pending-${++seq.current}`,
         pending: true,
         author_id: me?.id,
         body: sent,
+        details,
         created_at: Date.now(),
         reactions: [],
       };
       setPending((list) => [...list, temp]);
-      const payload = actionRequired ? { body: sent, action_required: true } : { body: sent };
+      const payload = { body: sent };
+      if (actionRequired) payload.action_required = true;
+      if (details.trim()) payload.details = details;
       const m = await run("POST", `${path}/comments`, payload);
       setPending((list) => list.filter((x) => x !== temp));
       if (m) {
@@ -1303,6 +1334,7 @@ const CommentRow = memo(function CommentRow({ comment: c, itemNumber, authorName
       <div className="comment-body">
         <MemoMarkdown text={c.body} currentItemNumber={itemNumber} />
       </div>
+      <MessageDetails details={c.details} currentItemNumber={itemNumber} />
     </div>
   );
 });
