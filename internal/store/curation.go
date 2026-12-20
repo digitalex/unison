@@ -273,50 +273,57 @@ func (s *Store) PostItemComment(ctx context.Context, actor *Participant, itemID 
 		if err != nil {
 			return err
 		}
-		var rootID int64
-		var parentID *int64
-		err = t.QueryRow(`SELECT id FROM messages WHERE workspace_id = ? AND item_id = ? AND parent_id IS NULL ORDER BY id ASC LIMIT 1`,
-			actor.WorkspaceID, it.ID).Scan(&rootID)
-		if err == nil {
-			parentID = &rootID
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		idCopy := it.ID
-		itemNum := it.DisplayNumber()
-		about := &MessageItem{ID: it.ID, Number: itemNum, Title: it.Title, Status: it.Status, AssigneeID: it.AssigneeID}
-		id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, created_at, item_id) VALUES (?, ?, ?, ?, ?, ?)`, "id",
-			actor.WorkspaceID, actor.ID, parentID, body, log.now, idCopy)
-		if err != nil {
-			return err
-		}
-		m = &Message{
-			ID:          id,
-			WorkspaceID: actor.WorkspaceID,
-			AuthorID:    actor.ID,
-			ParentID:    parentID,
-			Body:        body,
-			CreatedAt:   log.now,
-			ItemID:      &idCopy,
-			ItemNumber:  itemNum,
-			Item:        about,
-		}
-		if actionRequired {
-			if err := addActions(t, m); err != nil {
-				return err
-			}
-		}
-		if parentID != nil {
-			if err := markDoneIfAsked(t, actor, *parentID, log.now); err != nil {
-				return err
-			}
-		}
-		return log.add(actor.WorkspaceID, "message.created", actor.ID, m)
+		m, err = postItemCommentTx(t, log, actor, it, body, actionRequired)
+		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return m, evs, nil
+}
+
+// postItemCommentTx posts body to it's chat thread inside a transaction: a
+// reply to the thread's root message, or the root when there is none yet. It
+// records message.created.
+func postItemCommentTx(t *tx, log *eventLog, actor *Participant, it *Item, body string, actionRequired bool) (*Message, error) {
+	var parentID *int64
+	var rootID int64
+	err := t.QueryRow(`SELECT id FROM messages WHERE workspace_id = ? AND item_id = ? AND parent_id IS NULL ORDER BY id ASC LIMIT 1`,
+		actor.WorkspaceID, it.ID).Scan(&rootID)
+	if err == nil {
+		parentID = &rootID
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	itemID := it.ID
+	itemNum := it.DisplayNumber()
+	id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, created_at, item_id) VALUES (?, ?, ?, ?, ?, ?)`, "id",
+		actor.WorkspaceID, actor.ID, parentID, body, log.now, itemID)
+	if err != nil {
+		return nil, err
+	}
+	m := &Message{
+		ID:          id,
+		WorkspaceID: actor.WorkspaceID,
+		AuthorID:    actor.ID,
+		ParentID:    parentID,
+		Body:        body,
+		CreatedAt:   log.now,
+		ItemID:      &itemID,
+		ItemNumber:  itemNum,
+		Item:        &MessageItem{ID: it.ID, Number: itemNum, Title: it.Title, Status: it.Status, AssigneeID: it.AssigneeID},
+	}
+	if actionRequired {
+		if err := addActions(t, m); err != nil {
+			return nil, err
+		}
+	}
+	if parentID != nil {
+		if err := markDoneIfAsked(t, actor, *parentID, log.now); err != nil {
+			return nil, err
+		}
+	}
+	return m, log.add(actor.WorkspaceID, "message.created", actor.ID, m)
 }
 
 // DeleteComment deletes an item's comment (either a chat message tied to the
