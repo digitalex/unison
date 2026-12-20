@@ -234,9 +234,11 @@ func (a *app) todoEdit(args []string) error {
 	return nil
 }
 
+const todoAddUsage = "todo add <title> --to <Name>[,<Name>...] [--body B] [--item ID] [--pr URL]"
+
 func (a *app) todoAdd(args []string) error {
 	fs := flag.NewFlagSet("todo add", flag.ContinueOnError)
-	to := fs.String("to", "", "human participant name to assign to (required)")
+	to := fs.String("to", "", "human participant name(s) to assign to, comma-separated (required)")
 	body := fs.String("body", "", "optional details (Markdown)")
 	item := fs.String("item", "", "optional backlog item ID to link")
 	pr := fs.String("pr", "", "optional GitHub PR URL to link")
@@ -245,12 +247,13 @@ func (a *app) todoAdd(args []string) error {
 		return err
 	}
 	if len(pos) == 0 || strings.TrimSpace(*to) == "" {
-		return fmt.Errorf("%w: todo add <title> --to <Name> [--body B] [--item ID] [--pr URL]", errUsage)
+		return fmt.Errorf("%w: %s", errUsage, todoAddUsage)
 	}
-	req := map[string]any{
-		"title":    strings.Join(pos, " "),
-		"assignee": strings.TrimPrefix(strings.TrimSpace(*to), "@"),
+	names, err := todoRecipients(*to)
+	if err != nil {
+		return err
 	}
+	req := map[string]any{"title": strings.Join(pos, " ")}
 	if *body != "" {
 		req["body"] = *body
 	}
@@ -264,11 +267,104 @@ func (a *app) todoAdd(args []string) error {
 	if *pr != "" {
 		req["pr_url"] = *pr
 	}
-	var td store.Todo
-	if ok, err := a.call("POST", "/todos", req, &td, true); !ok {
+	if len(names) == 1 {
+		req["assignee"] = names[0]
+		var td store.Todo
+		if ok, err := a.call("POST", "/todos", req, &td, true); !ok {
+			return err
+		}
+		a.printTodoDetail(&td)
+		return nil
+	}
+	return a.todoAddMany(req, names)
+}
+
+// todoRecipients splits --to into names (#479): comma-separated, "@"
+// optional, duplicates collapsed case-insensitively, order kept. An empty
+// entry ("Alice,,Bob") is a usage error.
+func todoRecipients(to string) ([]string, error) {
+	var names []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(to, ",") {
+		name := strings.TrimPrefix(strings.TrimSpace(part), "@")
+		if name == "" {
+			return nil, fmt.Errorf("%w: --to has an empty name in %q; %s", errUsage, to, todoAddUsage)
+		}
+		if key := strings.ToLower(name); !seen[key] {
+			seen[key] = true
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+// todoAddMany files the same TODO for several people (#479). Every recipient
+// is checked against the workspace's participants first, with the server's
+// own rules (a person, not an agent, still active), so a typo or an agent
+// creates nothing. Then one TODO is created per person, by id.
+func (a *app) todoAddMany(req map[string]any, names []string) error {
+	if err := a.needToken(); err != nil {
 		return err
 	}
-	a.printTodoDetail(&td)
+	people, err := a.participants()
+	if err != nil {
+		return err
+	}
+	byName := map[string]store.Participant{}
+	for _, p := range people {
+		byName[strings.ToLower(p.Name)] = p
+	}
+	ids := make([]int64, len(names))
+	for i, name := range names {
+		p, ok := byName[strings.ToLower(name)]
+		switch {
+		case !ok:
+			return fmt.Errorf("no participant named %q in this workspace; no TODOs were created", name)
+		case p.Sponsor != nil:
+			return fmt.Errorf("TODOs are for humans (%s is an agent; assign backlog items or @mention agents instead); no TODOs were created", p.Name)
+		case p.RevokedAt != 0:
+			return fmt.Errorf("cannot assign a TODO to %s (inactive account); no TODOs were created", p.Name)
+		}
+		ids[i] = p.ID
+	}
+	path, err := a.wsPath("/todos")
+	if err != nil {
+		return err
+	}
+	created := make([]json.RawMessage, 0, len(ids))
+	for i, id := range ids {
+		one := map[string]any{"assignee_id": id}
+		for k, v := range req {
+			one[k] = v
+		}
+		var raw json.RawMessage
+		if err := a.client().do("POST", path, one, &raw); err != nil {
+			return fmt.Errorf("created %d of %d TODOs, then failed for %s: %w", len(created), len(ids), names[i], err)
+		}
+		created = append(created, raw)
+	}
+	if a.jsonOut {
+		list := make([]any, len(created))
+		for i, raw := range created {
+			if err := json.Unmarshal(raw, &list[i]); err != nil {
+				return err
+			}
+		}
+		enc := json.NewEncoder(a.out)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		return enc.Encode(list)
+	}
+	for i, raw := range created {
+		var td store.Todo
+		if err := json.Unmarshal(raw, &td); err != nil {
+			return err
+		}
+		if i > 0 {
+			a.printf("\n")
+		}
+		a.printTodoDetail(&td)
+	}
 	return nil
 }
 
