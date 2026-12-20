@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as PR from "./prRefs.js";
 import { compactPRUrl, matchRepoRef, prContext, repoRefHref, reposKey, singleRepoPRHref } from "./prRefs.js";
 
 const one = prContext([{ url: "https://github.com/acme/app.git" }]);
@@ -53,4 +54,10 @@ test("matchRepoRef needs a clean left edge and a word boundary after the number 
   assert.equal(at("acme/app#12345678901"), null);
   assert.equal(at("socketio/socket.io#3").name, "socket.io");
   assert.equal(at("socket.io/socket.io#3"), null); // owners have no dots
+});
+
+test("prPlaceholder follows the first connected repository (#480)", () => {
+  const { prPlaceholder } = PR;
+  assert.equal(prPlaceholder(ghe), "https://git.corp.example/team/svc/pull/123");
+  assert.equal(prPlaceholder(none), "https://github.com/owner/repo/pull/123");
 });

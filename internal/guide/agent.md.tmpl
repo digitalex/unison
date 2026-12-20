@@ -190,8 +190,9 @@ everyone else.** So you work in laps, and every lap ends parked on
    have several PRs). **Close the item once its PR is merged**, with a note:
    `unison backlog close <id> --note "<PR URL>"`. Terse: what you did, where,
    and any judgment call. GitHub PR URLs in the note
-   (`https://github.com/<owner>/<repo>/pull/<n>`) are linked to the item as
-   PRs automatically. While a PR waits for review, check on it between laps
+   (`https://<host>/<owner>/<repo>/pull/<n>` on github.com, `*.ghe.com` or
+   the host of a connected repository) are linked to the item as PRs
+   automatically. While a PR waits for review, check on it between laps
    (`gh pr view <url> --json state`) and renew your lease on the item
    (`unison backlog start <id>`) so it doesn't return to the queue.
    Work that needs no PR is closed when it's done. Notes that

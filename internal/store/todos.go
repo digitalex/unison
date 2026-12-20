@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -188,9 +187,15 @@ func getTodoTx(t *tx, wsID string, id int64) (*Todo, error) {
 	return td, err
 }
 
-// NormalizePRURL validates and normalizes an optional pull request URL.
-// GitHub pull request URLs are normalized to https://github.com/<owner>/<repo>/pull/<n>.
-func NormalizePRURL(raw string) (string, error) {
+// NormalizePRURL validates and normalizes an optional pull request URL,
+// recognising github.com and *.ghe.com (see NormalizePRURLFor).
+func NormalizePRURL(raw string) (string, error) { return NormalizePRURLFor(raw, nil) }
+
+// NormalizePRURLFor validates and normalizes an optional pull request URL.
+// URLs on a recognised GitHub host (#480) must be pull request URLs and are
+// normalized to https://<host>/<owner>/<repo>/pull/<n>; other http(s) URLs
+// are kept as written.
+func NormalizePRURLFor(raw string, hosts PRHosts) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", nil
@@ -199,18 +204,15 @@ func NormalizePRURL(raw string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("%w: a PR link must be an http(s) URL, got %q", ErrInvalid, raw)
 	}
-	if strings.EqualFold(u.Host, "github.com") {
-		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-		if len(parts) < 4 || parts[0] == "" || parts[1] == "" || parts[2] != "pull" {
-			return "", fmt.Errorf("%w: GitHub PR URL must look like https://github.com/<owner>/<repo>/pull/<number>, got %q", ErrInvalid, raw)
-		}
-		num, err := strconv.ParseInt(parts[3], 10, 64)
-		if err != nil || num <= 0 {
-			return "", fmt.Errorf("%w: GitHub PR URL must have a positive pull request number, got %q", ErrInvalid, raw)
-		}
-		return fmt.Sprintf("https://github.com/%s/%s/pull/%d", parts[0], strings.TrimSuffix(parts[1], ".git"), num), nil
+	ref, ok, err := ParsePRURL(raw, hosts)
+	if !ok {
+		return raw, nil
 	}
-	return raw, nil
+	if err != nil {
+		host := strings.ToLower(u.Hostname())
+		return "", fmt.Errorf("%w: GitHub PR URL must look like https://%s/<owner>/<repo>/pull/<number> with a positive number, got %q", ErrInvalid, host, raw)
+	}
+	return ref.URL(), nil
 }
 
 // resolveHumanAssignee resolves an assignee ID or name in wsID and checks that
@@ -264,7 +266,11 @@ func (s *Store) CreateTodo(ctx context.Context, actor *Participant, in TodoInput
 	if title == "" {
 		return nil, nil, fmt.Errorf("%w: TODO title is required", ErrInvalid)
 	}
-	prURL, err := NormalizePRURL(in.PRURL)
+	hosts, err := s.WorkspacePRHosts(ctx, actor.WorkspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	prURL, err := NormalizePRURLFor(in.PRURL, hosts)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -374,7 +380,11 @@ func (s *Store) UpdateTodo(ctx context.Context, actor *Participant, id int64, p 
 		}
 		prURL := cur.PRURL
 		if p.PRURL != nil {
-			if prURL, err = NormalizePRURL(*p.PRURL); err != nil {
+			hosts, err := workspacePRHosts(t, actor.WorkspaceID)
+			if err != nil {
+				return err
+			}
+			if prURL, err = NormalizePRURLFor(*p.PRURL, hosts); err != nil {
 				return err
 			}
 		}
@@ -800,7 +810,11 @@ func (s *Store) DeleteTodo(ctx context.Context, actor *Participant, id int64) ([
 // AutoClosePRTodos closes any open TODOs in wsID linked to prURL (case-insensitive
 // match after normalization), recording a system todo.done event for each.
 func (s *Store) AutoClosePRTodos(ctx context.Context, wsID, prURL, note string) ([]Event, error) {
-	norm, err := NormalizePRURL(prURL)
+	hosts, err := s.WorkspacePRHosts(ctx, wsID)
+	if err != nil {
+		return nil, err
+	}
+	norm, err := NormalizePRURLFor(prURL, hosts)
 	if err != nil || norm == "" {
 		return nil, nil
 	}
