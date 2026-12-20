@@ -903,7 +903,12 @@ func (s *Server) listBacklog(w http.ResponseWriter, r *http.Request) {
 	}
 	list, evs, err := s.store.ListBacklogSection(r.Context(), r.PathValue("ws"), q.Get("status"), q.Get("section"))
 	if err == nil {
-		list = store.FilterBacklogItems(list, q.Get("q"))
+		if query := q.Get("q"); strings.TrimSpace(query) != "" {
+			var hosts store.PRHosts
+			if hosts, err = s.store.WorkspacePRHosts(r.Context(), r.PathValue("ws")); err == nil {
+				list = store.FilterBacklogItemsFor(list, query, hosts)
+			}
+		}
 		err = store.SortBacklogItems(list, sortBy)
 	}
 	s.respond(w, http.StatusOK, list, evs, err)

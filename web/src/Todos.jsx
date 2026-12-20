@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Clock, GitPullRequest, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { ago, itemNum, name as participantLabel, prLabel, submitOnModEnter } from "./backlogFormat.js";
 import { MemoMarkdown } from "./Markdown.jsx";
-import { MentionTextarea } from "./mentions.jsx";
+import { MentionTextarea, useMentions } from "./mentions.jsx";
+import { prPlaceholder } from "./prRefs.js";
 import { itemHref, itemLink, readIntParam, todoHref, withSearchParam } from "./nav.js";
 import { SectionIcon } from "./settings/Sections.jsx";
 import { useKeyShortcut } from "./shortcuts.jsx";
@@ -578,6 +579,7 @@ function TodoRow({ workspaceId, todo, flashed = false, items, participants, repo
 }
 
 export function NewTodoDialog({ initial, humans = [], items = [], me, onClose, onCreate }) {
+  const prExample = prPlaceholder(useMentions().prContext);
   const defaultAssignee = useMemo(() => {
     if (initial?.assignee_id) return initial.assignee_id;
     if (me && !me.sponsor && humans.some((p) => p.id === me.id)) return me.id;
@@ -652,7 +654,7 @@ export function NewTodoDialog({ initial, humans = [], items = [], me, onClose, o
             type="url"
             value={prUrl}
             onChange={(e) => setPrUrl(e.target.value)}
-            placeholder="https://github.com/owner/repo/pull/123"
+            placeholder={prExample}
           />
         </Field>
         <p className="muted field-description">

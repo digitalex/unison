@@ -13,7 +13,8 @@ import Checkbox from "./ui/Checkbox.jsx";
 import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import Dialog from "./ui/Dialog.jsx";
 import Field from "./ui/Field.jsx";
-import { MentionProvider, MentionTextarea } from "./mentions.jsx";
+import { MentionProvider, MentionTextarea, useMentions } from "./mentions.jsx";
+import { prPlaceholder } from "./prRefs.js";
 import { Input, Select } from "./ui/Input.jsx";
 
 function ChoicesField({ choices, setChoices, closeOnAnswer, setCloseOnAnswer }) {
@@ -614,6 +615,7 @@ function CloseForm({ path, run, onDone }) {
 }
 
 function PRList({ item, path, run }) {
+  const prExample = prPlaceholder(useMentions().prContext);
   const [url, setUrl] = useState("");
   // Not `required`: after a successful submit clears the field, it would
   // show as invalid.
@@ -647,7 +649,7 @@ function PRList({ item, path, run }) {
           aria-label="Pull request URL"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://github.com/owner/repo/pull/123"
+          placeholder={prExample}
         />
         <Button type="submit">Link PR</Button>
       </form>
@@ -779,6 +781,7 @@ function ItemTodos({ item, items, todos, setTodos, onReloadMe, participants, me,
 }
 
 function EditTodoDialog({ todo, humans = [], items = [], onClose, onSave }) {
+  const prExample = prPlaceholder(useMentions().prContext);
   const initialItemNum = useMemo(() => {
     if (!todo.item_id) return 0;
     const match = items.find((it) => it.id === todo.item_id || itemNum(it) === todo.item_number);
@@ -845,7 +848,7 @@ function EditTodoDialog({ todo, humans = [], items = [], onClose, onSave }) {
           </Select>
         </Field>
         <Field label="Linked GitHub PR URL (optional)">
-          <Input type="url" value={prUrl} onChange={(e) => setPrUrl(e.target.value)} placeholder="https://github.com/owner/repo/pull/123" />
+          <Input type="url" value={prUrl} onChange={(e) => setPrUrl(e.target.value)} placeholder={prExample} />
         </Field>
         <div className="actions-row dialog-actions">
           <span className="muted dialog-hint">⌘/Ctrl+Enter to save</span>
