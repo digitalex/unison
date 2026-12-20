@@ -712,6 +712,21 @@ func TestBacklogListSort(t *testing.T) {
 	if emptyTxt := e.ok(human, "backlog", "list", "--search", "no-such-item"); !strings.Contains(emptyTxt, `No backlog items matching "no-such-item".`) {
 		t.Errorf("unexpected empty --search output: %q", emptyTxt)
 	}
+
+	// --needs-me / ?needs_me=1 (#478): items assigned to you or with an open,
+	// unsnoozed TODO for you.
+	if txt := e.ok(human, "backlog", "list", "--needs-me"); !strings.Contains(txt, "Nothing in the backlog needs you.") {
+		t.Errorf("empty --needs-me output: %q", txt)
+	}
+	e.ok(human, "todo", "add", "Look at this", "--to", "Alex", "--item", "2")
+	e.ok(human, "backlog", "assign", "3", "--to", "Alex")
+	if nums, _ := orderFromJSON("backlog", "list", "--needs-me"); fmt.Sprint(nums) != "[2 3]" {
+		t.Errorf("--needs-me nums=%v, want [2 3]", nums)
+	}
+	e.ok(human, "todo", "snooze", "1", "1d")
+	if nums, _ := orderFromJSON("backlog", "list", "--needs-me"); fmt.Sprint(nums) != "[3]" {
+		t.Errorf("--needs-me after snooze nums=%v, want [3]", nums)
+	}
 }
 
 func TestBacklogNeedsAndPauseCLI(t *testing.T) {
