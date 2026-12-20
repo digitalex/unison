@@ -5,6 +5,7 @@ import { isPausedExpanded } from "./backlogPaused.js";
 import { isDoneRecurringExpanded, partitionDoneItems } from "./doneRecurring.js";
 import { RecurringMarker } from "./Recurring.jsx";
 import Button from "./ui/Button.jsx";
+import WaitingChip from "./WaitingChip.jsx";
 
 // The backlog as a board (#293): Backlog (open), In progress and Done
 // columns of cards. The same items and actions as the list: cards open the
@@ -15,8 +16,9 @@ import Button from "./ui/Button.jsx";
 // regular items unless expanded, followed by a collapsible Done (recurring)
 // sub-section for grouped routine runs (#415).
 const DONE_RECENT = 10;
+const EMPTY_WAITING = new Map();
 
-export default function Kanban({ groups, done, sort = "priority", pending, sectionLabel = "Backlog", isFiltering = false, participants, me, repos, run, reorder, canReorder = true, hintId, created, onOpen, onAdd }) {
+export default function Kanban({ groups, done, sort = "priority", pending, sectionLabel = "Backlog", isFiltering = false, participants, me, repos, run, reorder, canReorder = true, hintId, created, waiting = EMPTY_WAITING, onOpen, onAdd }) {
   const [allDone, setAllDone] = useState(false);
   const [recurringOpen, setRecurringOpen] = useState(false);
   const [pausedOpen, setPausedOpen] = useState(false);
@@ -38,6 +40,7 @@ export default function Kanban({ groups, done, sort = "priority", pending, secti
       participants={participants}
       me={me}
       repos={repos}
+      waitingTodos={waiting.get(it.id)}
       run={run}
       canReorder={canReorder}
       group={status}
@@ -232,6 +235,7 @@ const KanbanCard = memo(function KanbanCard({
   participants,
   me,
   repos,
+  waitingTodos,
   run,
   canReorder = true,
   group,
@@ -330,6 +334,7 @@ const KanbanCard = memo(function KanbanCard({
               {blockerLabel(blockers)}
             </span>
           )}
+          {queued && waitingTodos?.length > 0 && <WaitingChip todos={waitingTodos} participants={participants} meId={me?.id} />}
           {item.prs.map((pr) => (
             <a key={pr.id} className="chip pr-chip" href={pr.url} target="_blank" rel="noopener noreferrer" title={pr.url} onClick={(e) => e.stopPropagation()}>
               <GitPullRequest aria-hidden="true" />

@@ -850,4 +850,29 @@ test("Feedback screen groups Open, In progress and a collapsed Closed drawer (#4
   assert.match(html, /In progress<span class="count">1<\/span>/);
   assert.match(html, /<button type="button" class="group-head" aria-expanded="false">[\s\S]*?Closed<\/span><span class="count">2<\/span>/);
   assert.ok(html.includes("Report 2") && !html.includes("Report 3") && !html.includes("Report 4"), "closed reports stay in the drawer");
+test("Kanban cards show the waiting chip, in the accent tone when it waits on me (#478)", () => {
+  const { default: Kanban } = KanbanModule;
+  const card = (id, status, position) => ({ id, number: id, title: `Item ${id}`, status, position, prs: [], needs: [], created_by: 1, created_at: 1, updated_at: 1 });
+  const reorder = { arrange: (_g, l) => l, classesFor: () => [], isLifted: () => false, pointerDown() {}, keyDown() {} };
+  const waiting = new Map([
+    [1, [{ id: 1, item_id: 1, assignee_id: 7, assignee_name: "Alex", title: "OK?" }]],
+    [5, [{ id: 2, item_id: 5, assignee_id: 8, assignee_name: "Bo", title: "Design" }]],
+  ]);
+  const html = renderWithTheme(
+    React.createElement(Kanban, {
+      groups: { in_progress: [card(5, "in_progress", 1)], open: [card(1, "open", 2)], paused: [] },
+      done: [],
+      pending: [],
+      participants: [],
+      me: { id: 7 },
+      repos: [],
+      run() {},
+      reorder,
+      waiting,
+      onOpen() {},
+      onAdd() {},
+    }),
+  );
+  assert.match(html, /<span class="chip waiting-chip waiting-chip-mine" title="Waiting on you: OK\?">Needs you<\/span>/);
+  assert.match(html, /<span class="chip waiting-chip" title="Waiting on @Bo: Design">Waiting on @Bo<\/span>/);
 });

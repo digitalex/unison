@@ -7105,6 +7105,49 @@ button.md-mention-chip.md-mention-me:hover {
   font-weight: var(--weight-ui-medium);
 }
 
+/* Waiting on the viewer (#478): the accent tone, so "Needs you" stands
+   apart from items that wait on someone else. */
+.waiting-chip-mine {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--panel);
+}
+
+/* The Backlog header's "Needs me" toggle (#478) and its count. */
+.needs-me-toggle {
+  flex: none;
+  gap: var(--space-xxs);
+  white-space: nowrap;
+}
+
+.needs-me-toggle .count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-s);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: var(--size-xxs, 11px);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+
+.needs-me-toggle.needs-me-on {
+  box-shadow: inset 0 0 0 var(--border-s) color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.needs-me-toggle.needs-me-on .count {
+  background: var(--accent);
+  color: var(--panel);
+}
+
+/* Narrow desktop widths: the toggle keeps its icon and count. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .needs-me-toggle .label {
+    display: none;
+  }
+}
+
 .blocker-chip {
   background: var(--surface-muted);
   box-shadow: inset 0 0 0 var(--border-s) var(--border-strong);

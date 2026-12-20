@@ -254,6 +254,7 @@ Sections (optional custom sections alongside Backlog, e.g. Triage, Decisions):
 Backlog (items are numbered #1, #2, … per workspace; legacy global IDs also resolve):
   backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all]
                  [--sort priority|newest|oldest|updated|title] [--search QUERY]
+                 [--needs-me]       only items assigned to you or with an open TODO for you
   backlog show <id>                  the item, its PR links and unified thread
   backlog add <title> [--body B] [--position N] [--to NAME] [--section SLUG|none]
               [--choice TEXT]... [--close-on-answer|--no-close-on-answer]
@@ -2453,12 +2454,13 @@ func (a *app) backlogList(args []string) error {
 	section := fs.String("section", "", "section slug or id, or all (default: main Backlog)")
 	sortBy := fs.String("sort", "", "view sort order: priority, newest, oldest, updated or title (default: priority)")
 	search := fs.String("search", "", "case-insensitive search query across title, body, #number, and linked PRs")
+	needsMe := fs.Bool("needs-me", false, "only items waiting on you: assigned to you, or with an open, unsnoozed TODO for you")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 0 {
-		return fmt.Errorf("%w: backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all] [--sort priority|newest|oldest|updated|title] [--search QUERY]", errUsage)
+		return fmt.Errorf("%w: backlog [list] [--status open|in_progress|paused|done|all] [--section SLUG|all] [--sort priority|newest|oldest|updated|title] [--search QUERY] [--needs-me]", errUsage)
 	}
 	q := url.Values{}
 	q.Set("status", *status)
@@ -2472,6 +2474,9 @@ func (a *app) backlogList(args []string) error {
 	if searchQuery != "" {
 		q.Set("q", searchQuery)
 	}
+	if *needsMe {
+		q.Set("needs_me", "1")
+	}
 	var items []store.Item
 	if ok, err := a.call("GET", "/backlog?"+q.Encode(), nil, &items, false); !ok {
 		return err
@@ -2481,7 +2486,9 @@ func (a *app) backlogList(args []string) error {
 		return err
 	}
 	if len(items) == 0 {
-		if searchQuery != "" {
+		if *needsMe {
+			a.printf("Nothing in the backlog needs you.\n")
+		} else if searchQuery != "" {
 			a.printf("No backlog items matching %q.\n", searchQuery)
 		} else if *section != "" && !strings.EqualFold(*section, "none") && !strings.EqualFold(*section, "backlog") && !strings.EqualFold(*section, "all") {
 			a.printf("Section %q is empty.\n", *section)
