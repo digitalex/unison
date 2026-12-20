@@ -31,11 +31,15 @@ const (
 	SeverityCritical = "critical"
 )
 
-// Feedback statuses.
+// Feedback statuses. A promoted report becomes resolved when its backlog
+// item closes (#476); duplicate is set by hand, with an optional note.
+// Resolved, dismissed and duplicate are the closed statuses.
 const (
 	FeedbackOpen      = "open"
 	FeedbackPromoted  = "promoted"
 	FeedbackDismissed = "dismissed"
+	FeedbackResolved  = "resolved"
+	FeedbackDuplicate = "duplicate"
 )
 
 const maxFeedbackPageLen = 500
@@ -60,6 +64,8 @@ type Feedback struct {
 	PromotedItemNumber *int64 `json:"promoted_item_number,omitempty"`
 	PromotedBy         *int64 `json:"promoted_by,omitempty"`
 	PromotedAt         *int64 `json:"promoted_at,omitempty"`
+	// ResolutionNote says why a resolved or duplicate report was closed.
+	ResolutionNote string `json:"resolution_note,omitempty"`
 }
 
 // FeedbackInput holds fields for creating a feedback report.
@@ -81,6 +87,8 @@ type FeedbackPatch struct {
 	ImageURL *string `json:"image_url"`
 	PageURL  *string `json:"page_url"`
 	Status   *string `json:"status"`
+	// Note goes with Status "duplicate" (for example "same as feedback 12").
+	Note *string `json:"note"`
 }
 
 // FeedbackPromotion is what PromoteFeedback returns: the feedback report, now
@@ -92,13 +100,13 @@ type FeedbackPromotion struct {
 
 const feedbackCols = `id, workspace_id, kind, severity, title, body, image_url, page_url, status, created_by, created_at, updated_at, promoted_item_id,
 	CASE WHEN promoted_item_id IS NOT NULL THEN COALESCE((SELECT i.number FROM items i WHERE i.id = feedback_reports.promoted_item_id), promoted_item_id) END,
-	promoted_by, promoted_at`
+	promoted_by, promoted_at, resolution_note`
 
 func scanFeedback(row interface{ Scan(...any) error }) (*Feedback, error) {
 	var f Feedback
 	var item, itemNum, by, at sql.NullInt64
 	if err := row.Scan(&f.ID, &f.WorkspaceID, &f.Kind, &f.Severity, &f.Title, &f.Body, &f.ImageURL, &f.PageURL, &f.Status,
-		&f.CreatedBy, &f.CreatedAt, &f.UpdatedAt, &item, &itemNum, &by, &at); err != nil {
+		&f.CreatedBy, &f.CreatedAt, &f.UpdatedAt, &item, &itemNum, &by, &at, &f.ResolutionNote); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -195,8 +203,9 @@ func validFeedbackPageURL(raw string) (string, error) {
 }
 
 // ListFeedback returns feedback reports matching status ("" or "open",
-// "promoted", "dismissed", or "all"): open ones newest first, then promoted
-// ones most recently promoted first, then dismissed ones.
+// "promoted", "dismissed", "resolved", "duplicate", or "all"): open ones
+// newest first, then promoted ones most recently promoted first, then the
+// closed ones most recently closed first.
 func (s *Store) ListFeedback(ctx context.Context, wsID, status string) ([]Feedback, error) {
 	query := `SELECT ` + feedbackCols + ` FROM feedback_reports WHERE workspace_id = ?`
 	args := []any{wsID}
@@ -204,15 +213,15 @@ func (s *Store) ListFeedback(ctx context.Context, wsID, status string) ([]Feedba
 	case "", FeedbackOpen:
 		query += ` AND status = ?`
 		args = append(args, FeedbackOpen)
-	case FeedbackPromoted, FeedbackDismissed:
+	case FeedbackPromoted, FeedbackDismissed, FeedbackResolved, FeedbackDuplicate:
 		query += ` AND status = ?`
 		args = append(args, status)
 	case "all":
 	default:
-		return nil, fmt.Errorf("%w: unknown feedback status %q (want open, promoted, dismissed or all)", ErrInvalid, status)
+		return nil, fmt.Errorf("%w: unknown feedback status %q (want open, promoted, resolved, dismissed, duplicate or all)", ErrInvalid, status)
 	}
 	query += ` ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'promoted' THEN 1 ELSE 2 END,
-		CASE WHEN status = 'promoted' THEN COALESCE(promoted_at, created_at) ELSE created_at END DESC, id DESC`
+		CASE WHEN status = 'promoted' THEN COALESCE(promoted_at, created_at) WHEN status = 'open' THEN created_at ELSE updated_at END DESC, id DESC`
 	out := []Feedback{}
 	err := s.readFeedback(ctx, func(t *tx) error {
 		rows, err := t.Query(query, args...)
@@ -325,22 +334,31 @@ func (s *Store) UpdateFeedback(ctx context.Context, actor *Participant, id int64
 				return err
 			}
 		}
+		if p.Note != nil && (p.Status == nil || strings.ToLower(strings.TrimSpace(*p.Status)) != FeedbackDuplicate) {
+			return fmt.Errorf("%w: a note goes with status duplicate", ErrInvalid)
+		}
 		if p.Status != nil {
 			next := strings.ToLower(strings.TrimSpace(*p.Status))
 			switch next {
-			case FeedbackOpen, FeedbackDismissed:
-				if f.Status == FeedbackPromoted {
+			case FeedbackOpen, FeedbackDismissed, FeedbackDuplicate:
+				switch f.Status {
+				case FeedbackPromoted:
 					return fmt.Errorf("%w: feedback %d was already moved to the backlog", ErrConflict, f.ID)
+				case FeedbackResolved:
+					return fmt.Errorf("%w: feedback %d was resolved when its backlog item closed", ErrConflict, f.ID)
 				}
-				f.Status = next
+				f.Status, f.ResolutionNote = next, ""
+				if next == FeedbackDuplicate && p.Note != nil {
+					f.ResolutionNote = strings.TrimSpace(*p.Note)
+				}
 			default:
-				return fmt.Errorf("%w: invalid feedback status %q (want open or dismissed)", ErrInvalid, *p.Status)
+				return fmt.Errorf("%w: invalid feedback status %q (want open, dismissed or duplicate)", ErrInvalid, *p.Status)
 			}
 		}
 		if _, err := t.Exec(`UPDATE feedback_reports
-			SET kind = ?, severity = ?, title = ?, body = ?, image_url = ?, page_url = ?, status = ?, updated_at = ?
+			SET kind = ?, severity = ?, title = ?, body = ?, image_url = ?, page_url = ?, status = ?, resolution_note = ?, updated_at = ?
 			WHERE id = ?`,
-			f.Kind, f.Severity, f.Title, f.Body, f.ImageURL, f.PageURL, f.Status, log.now, f.ID); err != nil {
+			f.Kind, f.Severity, f.Title, f.Body, f.ImageURL, f.PageURL, f.Status, f.ResolutionNote, log.now, f.ID); err != nil {
 			return err
 		}
 		f.UpdatedAt = log.now
@@ -358,7 +376,14 @@ func (s *Store) DismissFeedback(ctx context.Context, actor *Participant, id int6
 	return s.UpdateFeedback(ctx, actor, id, FeedbackPatch{Status: &status})
 }
 
-// ReopenFeedback reopens a dismissed feedback report and records feedback.updated.
+// DuplicateFeedback marks a feedback report a duplicate, with an optional
+// note, and records feedback.updated.
+func (s *Store) DuplicateFeedback(ctx context.Context, actor *Participant, id int64, note string) (*Feedback, []Event, error) {
+	status := FeedbackDuplicate
+	return s.UpdateFeedback(ctx, actor, id, FeedbackPatch{Status: &status, Note: &note})
+}
+
+// ReopenFeedback reopens a dismissed or duplicate feedback report and records feedback.updated.
 func (s *Store) ReopenFeedback(ctx context.Context, actor *Participant, id int64) (*Feedback, []Event, error) {
 	status := FeedbackOpen
 	return s.UpdateFeedback(ctx, actor, id, FeedbackPatch{Status: &status})
@@ -452,4 +477,57 @@ func promotedFeedbackBody(f *Feedback) string {
 	b.WriteString("\n\n---\n\n")
 	fmt.Fprintf(&b, "_Moved here from feedback %d (`unison feedback show %d`)._", f.ID, f.ID)
 	return b.String()
+}
+
+// resolveFeedbackForItem resolves the promoted feedback reports linked to a
+// newly closed backlog item (#476), recording feedback.updated for each. The
+// resolution note is the item's close note plus any linked pull requests it
+// doesn't mention, or "Closed #N" without one. Other reports are left alone.
+func resolveFeedbackForItem(t *tx, log *eventLog, actor *Participant, it *Item) error {
+	ids, err := queryInts(t, `SELECT id FROM feedback_reports WHERE workspace_id = ? AND promoted_item_id = ? AND status = ? ORDER BY id`,
+		it.WorkspaceID, it.ID, FeedbackPromoted)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	prs, err := queryStrings(t, `SELECT url FROM item_prs WHERE item_id = ? ORDER BY id`, it.ID)
+	if err != nil {
+		return err
+	}
+	note := feedbackResolutionNote(it.DisplayNumber(), it.CloseNote, prs)
+	var actorID int64
+	if actor != nil {
+		actorID = actor.ID
+	}
+	for _, id := range ids {
+		if _, err := t.Exec(`UPDATE feedback_reports SET status = ?, resolution_note = ?, updated_at = ? WHERE id = ?`,
+			FeedbackResolved, note, log.now, id); err != nil {
+			return err
+		}
+		f, err := getFeedback(t, it.WorkspaceID, id)
+		if err != nil {
+			return err
+		}
+		if err := log.add(it.WorkspaceID, "feedback.updated", actorID, f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// feedbackResolutionNote is a resolved report's note: the item's close note
+// and the pull requests it doesn't already mention, or "Closed #N".
+func feedbackResolutionNote(itemNumber int64, closeNote string, prs []string) string {
+	parts := []string{}
+	if note := strings.TrimSpace(closeNote); note != "" {
+		parts = append(parts, note)
+	}
+	for _, url := range prs {
+		if !strings.Contains(closeNote, url) {
+			parts = append(parts, url)
+		}
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("Closed #%d", itemNumber)
+	}
+	return strings.Join(parts, " · ")
 }

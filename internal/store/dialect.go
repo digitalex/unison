@@ -398,6 +398,11 @@ var addedColumns = []struct{ table, name, sqlite, pg string }{
 	{"workspaces", "instructions_updated_at", "INTEGER NOT NULL DEFAULT 0", "BIGINT NOT NULL DEFAULT 0"},
 	// How agents land PRs (#458): '' (default), 'ship' or 'review'.
 	{"workspaces", "review_policy", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
+	// #476: why a feedback report was closed (resolved with its item, or a duplicate).
+	{"feedback_reports", "resolution_note", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
+	// #473: supporting material shown folded under a message's or idea comment's body.
+	{"messages", "details", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
+	{"idea_comments", "details", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // addParticipantColumns adds addedColumns to databases created before them,

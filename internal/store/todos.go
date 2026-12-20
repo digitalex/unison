@@ -712,12 +712,42 @@ func (s *Store) DoneTodo(ctx context.Context, actor *Participant, id int64, note
 		if err != nil {
 			return err
 		}
-		return log.add(actor.WorkspaceID, "todo.done", actor.ID, td)
+		if err := log.add(actor.WorkspaceID, "todo.done", actor.ID, td); err != nil {
+			return err
+		}
+		// A person's answer belongs in the linked item's thread too (#477),
+		// committed with the status change. Auto-closes (item closed, PR
+		// merged) go through other paths and stay silent.
+		if td.ItemID == nil {
+			return nil
+		}
+		it, err := getItemByID(t, actor.WorkspaceID, *td.ItemID)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		_, err = postItemCommentTx(t, log, actor, it, todoDoneMessage(td.Title, td.AnsweredChoice, note), "", false)
+		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return td, evs, nil
+}
+
+// todoDoneMessage is the item-thread line for a completed TODO (#477):
+// "✅ <title>", then "→ <choice>" when a decision option was picked, then
+// ": <note>" when a note says something the choice doesn't.
+func todoDoneMessage(title, choice, note string) string {
+	msg := "✅ " + strings.TrimSpace(title)
+	if choice = strings.TrimSpace(choice); choice != "" {
+		msg += " → " + choice
+	}
+	if note != "" && note != choice {
+		msg += ": " + note
+	}
+	return msg
 }
 
 // ReopenTodo reopens a completed TODO and records todo.reopened.
