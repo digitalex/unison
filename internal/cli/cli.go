@@ -313,7 +313,7 @@ numbered on their own: idea 3 is not backlog item #3):
 
 Feedback (optional in-app bug reports & suggestions with screenshots; triage
 and promote to backlog):
-  feedback [ls] [--status open|promoted|dismissed|all]
+  feedback [ls] [--status open|promoted|resolved|dismissed|duplicate|all]
   feedback show <id>
   feedback add <title> [--body B] [--type bug|suggestion]
                [--severity low|medium|high|critical] [--image FILE_OR_URL] [--page URL]
@@ -322,7 +322,8 @@ and promote to backlog):
   feedback promote <id> [--position N]
                                      move feedback report to the backlog
   feedback dismiss <id>              dismiss an open report
-  feedback reopen <id>               reopen a dismissed report
+  feedback duplicate <id> [--note N] mark a report a duplicate (e.g. of which)
+  feedback reopen <id>               reopen a dismissed or duplicate report
   feedback delete|rm <id>            delete a feedback report
   feedback enable | disable          turn Send feedback & triage on or off
 

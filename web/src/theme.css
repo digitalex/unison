@@ -7412,8 +7412,14 @@ button.md-mention-chip.md-mention-me:hover {
   font-size: var(--size-xxs);
 }
 
-.feedback-row-dismissed {
+.feedback-row-dismissed,
+.feedback-row-duplicate {
   opacity: 0.65;
+}
+
+/* Marking a report a duplicate (#476): an inline note field above the actions. */
+.feedback-duplicate-form {
+  margin-top: var(--space-s);
 }
 
 .chip.feedback-severity-high {

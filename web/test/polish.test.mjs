@@ -26,6 +26,7 @@ let ChatModule;
 let MentionModule;
 let AppThemeModule;
 let KanbanModule;
+let FeedbackModule;
 let MessageDetailsModule;
 
 function collectSourceFiles(dir) {
@@ -66,6 +67,7 @@ before(async () => {
   MentionModule = await vite.ssrLoadModule("/src/mentions.jsx");
   AppThemeModule = await vite.ssrLoadModule("/src/ui/AppTheme.jsx");
   KanbanModule = await vite.ssrLoadModule("/src/Kanban.jsx");
+  FeedbackModule = await vite.ssrLoadModule("/src/Feedback.jsx");
   MessageDetailsModule = await vite.ssrLoadModule("/src/MessageDetails.jsx");
 });
 
@@ -827,6 +829,29 @@ test("Artifact tables get a frame with overflow tools; other tables and wrapping
   assert.match(css, /\.md-table td :is\(code, a\) \{\s*overflow-wrap: anywhere;/);
   assert.match(css, /\.md-table-expanded thead th \{[^}]*position: sticky;/);
   assert.match(css, /@media print \{[^@]*\.md-table-tools/);
+});
+
+test("Feedback screen groups Open, In progress and a collapsed Closed drawer (#476)", () => {
+  const { default: Feedback } = FeedbackModule;
+  const report = (id, status, extra = {}) => ({ id, status, title: `Report ${id}`, kind: "bug", severity: "medium", created_by: 1, created_at: id, updated_at: id, ...extra });
+  const html = renderWithTheme(
+    React.createElement(Feedback, {
+      feedback: [
+        report(1, "open"),
+        report(2, "promoted", { promoted_item_id: 20, promoted_item_number: 7 }),
+        report(3, "resolved", { promoted_item_id: 21, promoted_item_number: 8, resolution_note: "Fixed it" }),
+        report(4, "duplicate", { resolution_note: "same as feedback 1" }),
+      ],
+      setFeedback() {},
+      participants: [{ id: 1, name: "Alex" }],
+      call: async () => null,
+      onError() {},
+    }),
+  );
+  assert.match(html, /Open<span class="count">1<\/span>/);
+  assert.match(html, /In progress<span class="count">1<\/span>/);
+  assert.match(html, /<button type="button" class="group-head" aria-expanded="false">[\s\S]*?Closed<\/span><span class="count">2<\/span>/);
+  assert.ok(html.includes("Report 2") && !html.includes("Report 3") && !html.includes("Report 4"), "closed reports stay in the drawer");
 });
 
 test("Kanban cards show the waiting chip, in the accent tone when it waits on me (#478)", () => {
