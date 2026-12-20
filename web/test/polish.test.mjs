@@ -27,6 +27,7 @@ let MentionModule;
 let AppThemeModule;
 let KanbanModule;
 let FeedbackModule;
+let MessageDetailsModule;
 
 function collectSourceFiles(dir) {
   const out = [];
@@ -67,6 +68,7 @@ before(async () => {
   AppThemeModule = await vite.ssrLoadModule("/src/ui/AppTheme.jsx");
   KanbanModule = await vite.ssrLoadModule("/src/Kanban.jsx");
   FeedbackModule = await vite.ssrLoadModule("/src/Feedback.jsx");
+  MessageDetailsModule = await vite.ssrLoadModule("/src/MessageDetails.jsx");
 });
 
 after(async () => {
@@ -877,4 +879,21 @@ test("Kanban cards show the waiting chip, in the accent tone when it waits on me
   );
   assert.match(html, /<span class="chip waiting-chip waiting-chip-mine" title="Waiting on you: OK\?">Needs you<\/span>/);
   assert.match(html, /<span class="chip waiting-chip" title="Waiting on @Bo: Design">Waiting on @Bo<\/span>/);
+});
+
+test("Message details render folded under the body, outside the long-message fold (#473)", () => {
+  const { default: MessageDetails, detailsLineCount } = MessageDetailsModule;
+  assert.equal(detailsLineCount(""), 0);
+  assert.equal(detailsLineCount("  a\nb\n"), 2);
+  assert.ok(!renderWithTheme(React.createElement(MessageDetails, { details: "   " })).includes("msg-details"));
+  const html = renderWithTheme(React.createElement(MessageDetails, { details: "ok pkg/a\nFAIL pkg/b" }));
+  assert.match(html, /<details class="msg-details"><summary class="msg-details-summary">/, "closed by default, native details");
+  assert.ok(!/<details[^>]* open/.test(html), "collapsed");
+  assert.match(html, /Details<span class="msg-details-count">2 lines<\/span>/);
+  assert.ok(html.includes("FAIL pkg/b"), "content stays in the DOM for find-in-page");
+
+  const chat = fs.readFileSync(path.join(webRoot, "src/Chat.jsx"), "utf8");
+  assert.ok(chat.indexOf("<MessageDetails") > chat.indexOf("</MessageFold>"), "the fold wraps the body only");
+  const dialog = fs.readFileSync(path.join(webRoot, "src/BacklogItemDialog.jsx"), "utf8");
+  assert.equal((dialog.match(/<MessageDetails /g) || []).length, 2, "item thread rows and idea comments");
 });

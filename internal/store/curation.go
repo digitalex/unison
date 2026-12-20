@@ -263,6 +263,12 @@ func (s *Store) AddComment(ctx context.Context, actor *Participant, itemID int64
 // PostItemComment posts a comment on a backlog item into its unified chat
 // thread, optionally asking the @mentioned participants to act (#916).
 func (s *Store) PostItemComment(ctx context.Context, actor *Participant, itemID int64, body string, actionRequired bool) (*Message, []Event, error) {
+	return s.PostItemCommentDetails(ctx, actor, itemID, body, "", actionRequired)
+}
+
+// PostItemCommentDetails is PostItemComment with details: supporting
+// material shown folded under the body (#473).
+func (s *Store) PostItemCommentDetails(ctx context.Context, actor *Participant, itemID int64, body, details string, actionRequired bool) (*Message, []Event, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, nil, fmt.Errorf("%w: comment body is required", ErrInvalid)
@@ -273,7 +279,7 @@ func (s *Store) PostItemComment(ctx context.Context, actor *Participant, itemID 
 		if err != nil {
 			return err
 		}
-		m, err = postItemCommentTx(t, log, actor, it, body, actionRequired)
+		m, err = postItemCommentTx(t, log, actor, it, body, strings.TrimSpace(details), actionRequired)
 		return err
 	})
 	if err != nil {
@@ -285,7 +291,7 @@ func (s *Store) PostItemComment(ctx context.Context, actor *Participant, itemID 
 // postItemCommentTx posts body to it's chat thread inside a transaction: a
 // reply to the thread's root message, or the root when there is none yet. It
 // records message.created.
-func postItemCommentTx(t *tx, log *eventLog, actor *Participant, it *Item, body string, actionRequired bool) (*Message, error) {
+func postItemCommentTx(t *tx, log *eventLog, actor *Participant, it *Item, body, details string, actionRequired bool) (*Message, error) {
 	var parentID *int64
 	var rootID int64
 	err := t.QueryRow(`SELECT id FROM messages WHERE workspace_id = ? AND item_id = ? AND parent_id IS NULL ORDER BY id ASC LIMIT 1`,
@@ -297,8 +303,8 @@ func postItemCommentTx(t *tx, log *eventLog, actor *Participant, it *Item, body 
 	}
 	itemID := it.ID
 	itemNum := it.DisplayNumber()
-	id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, created_at, item_id) VALUES (?, ?, ?, ?, ?, ?)`, "id",
-		actor.WorkspaceID, actor.ID, parentID, body, log.now, itemID)
+	id, err := t.insert(`INSERT INTO messages (workspace_id, author_id, parent_id, body, details, created_at, item_id) VALUES (?, ?, ?, ?, ?, ?, ?)`, "id",
+		actor.WorkspaceID, actor.ID, parentID, body, details, log.now, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -308,6 +314,7 @@ func postItemCommentTx(t *tx, log *eventLog, actor *Participant, it *Item, body 
 		AuthorID:    actor.ID,
 		ParentID:    parentID,
 		Body:        body,
+		Details:     details,
 		CreatedAt:   log.now,
 		ItemID:      &itemID,
 		ItemNumber:  itemNum,

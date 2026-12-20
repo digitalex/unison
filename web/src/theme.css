@@ -7543,3 +7543,99 @@ button.md-mention-chip.md-mention-me:hover {
   box-shadow: var(--shadow-m, 0 8px 24px rgba(0, 0, 0, 0.16));
   font-size: var(--size-s);
 }
+
+/* Message details (#473): supporting material folded under a message's or
+   comment's body, a native <details> so find-in-page can open it. */
+.msg-details {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: var(--space-xxs);
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+}
+
+.msg-details-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  padding: 2px var(--space-xs);
+  border-radius: var(--radius-s);
+  color: var(--text-secondary);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-ui-medium);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.msg-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.msg-details-summary:hover {
+  color: var(--text);
+}
+
+.msg-details-summary:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: -2px;
+}
+
+.msg-details-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transition: transform var(--motion-duration, 160ms) var(--motion-easing, ease);
+}
+
+.msg-details[open] > .msg-details-summary .msg-details-chevron {
+  transform: rotate(90deg);
+}
+
+.msg-details-count {
+  color: var(--text-muted);
+  font-weight: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+  max-height: 480px;
+  overflow: auto;
+  padding: 0 var(--space-xs) var(--space-xs) calc(var(--space-xs) + 14px + var(--space-xxs));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-details-chevron {
+    transition: none;
+  }
+}
+
+/* The item-thread composer's "+ Details" drawer (#473). */
+.details-toggle {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--size-xs);
+}
+
+.details-toggle.on {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.item-thread-details-input {
+  margin-top: var(--space-xxs);
+  font-family: var(--font-mono);
+  font-size: var(--size-xs);
+}
+
+@media print {
+  .msg-details-body {
+    max-height: none;
+    overflow: visible;
+  }
+}
