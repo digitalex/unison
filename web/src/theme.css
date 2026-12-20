@@ -4495,6 +4495,62 @@ html.reordering * {
   }
 }
 
+/* #474: <details> blocks: a bordered card whose summary row toggles it. */
+.md-details {
+  min-width: 0;
+  max-width: 100%;
+  margin: 2px 0;
+  border-radius: var(--radius-s);
+  box-shadow: inset 0 0 0 var(--border-s) var(--panel-edge);
+}
+
+.md-details-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  padding: var(--space-xxs) var(--space-xs);
+  border-radius: var(--radius-s);
+  font-weight: var(--weight-ui-medium);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.md-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.md-details-summary:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: -2px;
+}
+
+.md-details-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  transition: transform var(--motion-duration, 160ms) var(--motion-easing, ease);
+}
+
+.md-details[open] > .md-details-summary .md-details-chevron {
+  transform: rotate(90deg);
+}
+
+.md-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  min-width: 0;
+  padding: 0 var(--space-xs) var(--space-xs) calc(var(--space-xs) + 14px + var(--space-xxs));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-details-chevron {
+    transition: none;
+  }
+}
+
 .md-quote {
   display: flex;
   flex-direction: column;
