@@ -1,4 +1,5 @@
 import { Fragment, memo } from "react";
+import { ChevronRight } from "lucide-react";
 import { sameParticipantDirectory } from "./backlogFormat.js";
 import { MdImage, imagePath } from "./images.jsx";
 import LatexMath from "./math.jsx";
@@ -6,6 +7,7 @@ import { matchMention, participantTooltip, refersToPR, useMentions } from "./men
 import { compactPRUrl, matchRepoRef, repoRefHref, singleRepoPRHref } from "./prRefs.js";
 import { itemLink, spaLink } from "./nav.js";
 import { parseTable, startsTable } from "./mdTable.js";
+import { matchDetails, startsDetails } from "./mdDetails.js";
 import CodeCopyButton from "./ui/CodeCopyButton.jsx";
 
 export { refersToPR };
@@ -15,7 +17,7 @@ export { refersToPR };
 // literal text, and link hrefs are restricted to http(s) and mailto.
 //
 // Blocks: paragraphs (single newlines are line breaks, as in chat), fenced
-// code (with a copy button, #463), > quotes, - * + and 1. lists (one nested level), # to ### headings
+// code (with a copy button, #463), <details> collapsible blocks (#474), > quotes, - * + and 1. lists (one nested level), # to ### headings
 // (rendered small), --- rules and GFM pipe tables (#403). Inline: **bold** __bold__ *italic*
 // _italic_ ~~strike~~ `code` [text](url), ![alt](workspace image path)
 // (uploaded images only, #292), bare URLs, @mentions, #N backlog
@@ -156,11 +158,19 @@ function parseMathBlock(lines, start) {
 }
 
 function startsBlock(line) {
-  return FENCE.test(line) || startsMathBlock(line) || HEADING.test(line) || QUOTE.test(line) || isRule(line) || LIST_ITEM.test(line);
+  return (
+    FENCE.test(line) ||
+    startsMathBlock(line) ||
+    HEADING.test(line) ||
+    QUOTE.test(line) ||
+    isRule(line) ||
+    LIST_ITEM.test(line) ||
+    startsDetails(line)
+  );
 }
 
 // parseBlocks turns lines into a block tree:
-// { type: "p" | "code" | "math" | "quote" | "list" | "heading" | "hr" | "table", ... }
+// { type: "p" | "code" | "math" | "quote" | "list" | "heading" | "hr" | "table" | "details", ... }
 // state is shared across the whole document: it numbers tables in reading
 // order, for their accessible labels.
 function parseBlocks(lines, depth, state) {
@@ -183,6 +193,19 @@ function parseBlocks(lines, depth, state) {
         continue;
       }
       // Unclosed fence: fall through and treat the line as text.
+    }
+    // <details> blocks (#474), nested no deeper than other containers; an
+    // unmatched or too-deep opener stays literal text.
+    const details = depth < MAX_DEPTH ? matchDetails(lines, i) : null;
+    if (details) {
+      blocks.push({
+        type: "details",
+        open: details.open,
+        summary: details.summary,
+        blocks: parseBlocks(details.body, depth + 1, state),
+      });
+      i = details.next;
+      continue;
     }
     const mathBlock = parseMathBlock(lines, i);
     if (mathBlock) {
@@ -316,6 +339,16 @@ function renderBlocks(blocks, mentions) {
           <blockquote key={i} className="md-quote">
             {renderBlocks(b.blocks, mentions)}
           </blockquote>
+        );
+      case "details":
+        return (
+          <details key={i} className="md-details" open={b.open || undefined}>
+            <summary className="md-details-summary">
+              <ChevronRight className="md-details-chevron" aria-hidden="true" />
+              <span>{b.summary ? renderInline(b.summary, 0, mentions) : "Details"}</span>
+            </summary>
+            <div className="md-details-body">{renderBlocks(b.blocks, mentions)}</div>
+          </details>
         );
       case "list":
         return renderList(b, i, mentions);
