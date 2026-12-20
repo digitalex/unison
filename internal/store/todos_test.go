@@ -122,7 +122,7 @@ func TestTodosLifecycleAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("agent DoneTodo with note: %v", err)
 	}
-	if doneByAgent.Status != TodoStatusDone || doneByAgent.DoneNote != "Verified by Wren" || len(evs) != 1 || evs[0].Type != "todo.done" {
+	if doneByAgent.Status != TodoStatusDone || doneByAgent.DoneNote != "Verified by Wren" || len(evs) != 2 || evs[0].Type != "todo.done" || evs[1].Type != "message.created" {
 		t.Errorf("doneByAgent = %+v, events = %+v", doneByAgent, evs)
 	}
 	if _, _, err := f.s.SnoozeTodo(ctx, f.alex, td.ID, "1d"); !errors.Is(err, ErrConflict) {
