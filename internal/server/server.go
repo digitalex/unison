@@ -848,6 +848,7 @@ func (s *Server) react(on bool) http.HandlerFunc {
 func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Body           string `json:"body"`
+		Details        string `json:"details"`
 		ParentID       *int64 `json:"parent_id"`
 		ItemID         *int64 `json:"item_id"`
 		ActionRequired bool   `json:"action_required"`
@@ -855,7 +856,7 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	m, evs, err := s.store.Post(r.Context(), actor(r), store.NewMessage{Body: req.Body, ParentID: req.ParentID, ItemID: req.ItemID, ActionRequired: req.ActionRequired})
+	m, evs, err := s.store.Post(r.Context(), actor(r), store.NewMessage{Body: req.Body, Details: req.Details, ParentID: req.ParentID, ItemID: req.ItemID, ActionRequired: req.ActionRequired})
 	if err == nil {
 		s.track(eventMessagePosted, participantActor(actor(r)))
 	}
@@ -1134,12 +1135,13 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	var req struct {
 		Body           string `json:"body"`
+		Details        string `json:"details"`
 		ActionRequired bool   `json:"action_required"`
 	}
 	if !ok || !decode(w, r, &req) {
 		return
 	}
-	m, evs, err := s.store.PostItemComment(r.Context(), actor(r), id, req.Body, req.ActionRequired)
+	m, evs, err := s.store.PostItemCommentDetails(r.Context(), actor(r), id, req.Body, req.Details, req.ActionRequired)
 	s.respond(w, http.StatusCreated, m, evs, err)
 }
 

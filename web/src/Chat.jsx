@@ -8,6 +8,7 @@ import CopyLinkButton from "./ui/CopyLinkButton.jsx";
 import { MentionProvider, MentionTextarea } from "./mentions.jsx";
 import Markdown, { refersToPR } from "./Markdown.jsx";
 import MessageFold from "./MessageFold.jsx";
+import MessageDetails from "./MessageDetails.jsx";
 import ScreenHead from "./ui/ScreenHead.jsx";
 
 // The workspace chat room, a screen of its own. Threads are one level deep.
@@ -644,6 +645,7 @@ function Message({ workspaceId, message, onDone, isNew, participants, me, flashe
             <Markdown text={message.body} currentItemNumber={message.item ? itemNum(message.item) : undefined} />
           </MessageFold>
         </div>
+        <MessageDetails details={message.details} currentItemNumber={message.item ? itemNum(message.item) : undefined} />
         {message.item && (
           <a className="chip msg-item" title={`About backlog item #${itemNum(message.item)}: ${message.item.title}`} {...itemLink(itemNum(message.item))}>
             <ListChecks aria-hidden="true" />#{itemNum(message.item)} <span className="msg-item-title">{message.item.title}</span>

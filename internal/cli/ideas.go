@@ -32,6 +32,8 @@ func (a *app) idea(args []string) error {
 		return a.ideaAdd(args)
 	case "edit":
 		return a.ideaEdit(args)
+	case "comments":
+		return a.ideaComments(args)
 	case "comment":
 		return a.ideaComment(args)
 	case "promote":
@@ -132,7 +134,9 @@ func (a *app) printIdeaDetail(d *store.Idea) error {
 
 // ideaShow prints an idea with its discussion.
 func (a *app) ideaShow(args []string) error {
-	args, err := positionalArgs("idea show", args)
+	fs := flag.NewFlagSet("idea show", flag.ContinueOnError)
+	fs.BoolVar(&a.full, "full", false, "print comment details in full")
+	args, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
@@ -160,6 +164,30 @@ func (a *app) ideaShow(args []string) error {
 	if err := a.printIdeaDetail(&d); err != nil {
 		return err
 	}
+	a.printf("\n")
+	return a.printIdeaComments(id)
+}
+
+// ideaComments prints just an idea's discussion.
+func (a *app) ideaComments(args []string) error {
+	fs := flag.NewFlagSet("idea comments", flag.ContinueOnError)
+	fs.BoolVar(&a.full, "full", false, "print comment details in full")
+	args, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := oneID(args, "idea comments <id> [--full]")
+	if err != nil {
+		return err
+	}
+	if a.jsonOut {
+		_, err := a.call("GET", fmt.Sprintf("/ideas/%d/comments", id), nil, nil, false)
+		return err
+	}
+	return a.printIdeaComments(id)
+}
+
+func (a *app) printIdeaComments(id int64) error {
 	var list []store.IdeaComment
 	if _, err := a.call("GET", fmt.Sprintf("/ideas/%d/comments", id), nil, &list, false); err != nil {
 		return err
@@ -168,13 +196,19 @@ func (a *app) ideaShow(args []string) error {
 	if err != nil {
 		return err
 	}
-	a.printf("\n")
 	if len(list) == 0 {
 		a.printf("No discussion on idea %d yet (unison idea comment %d <text>).\n", id, id)
 	}
 	for _, c := range list {
 		when := time.UnixMilli(c.CreatedAt).Format("Jan 2 15:04")
-		a.printf("[comment %d, %s] %s: %s\n", c.ID, when, label(people, c.AuthorID), strings.ReplaceAll(c.Body, "\n", "\n      "))
+		marker := ""
+		if !a.full {
+			marker = detailsMarker(c.Details, fmt.Sprintf("unison idea comments %d --full", id))
+		}
+		a.printf("[comment %d, %s] %s: %s%s\n", c.ID, when, label(people, c.AuthorID), strings.ReplaceAll(c.Body, "\n", "\n      "), marker)
+		if a.full {
+			a.printDetails(c.Details, "      ")
+		}
 	}
 	return nil
 }
@@ -219,7 +253,12 @@ func (a *app) ideaEdit(args []string) error {
 func (a *app) ideaComment(args []string) error {
 	fs := flag.NewFlagSet("idea comment", flag.ContinueOnError)
 	del := fs.String("delete", "", "comment id to delete (your own)")
+	detailsFl := addDetailsFlags(fs)
 	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	details, err := detailsFl.read(a)
 	if err != nil {
 		return err
 	}
@@ -243,7 +282,7 @@ func (a *app) ideaComment(args []string) error {
 		return nil
 	}
 	var c store.IdeaComment
-	if ok, err := a.call("POST", fmt.Sprintf("/ideas/%d/comments", id), map[string]string{"body": strings.Join(pos[1:], " ")}, &c, true); !ok {
+	if ok, err := a.call("POST", fmt.Sprintf("/ideas/%d/comments", id), map[string]string{"body": strings.Join(pos[1:], " "), "details": details}, &c, true); !ok {
 		return err
 	}
 	a.printf("Commented on idea %d (comment %d).\n", id, c.ID)

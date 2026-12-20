@@ -727,7 +727,7 @@ func (s *Store) DoneTodo(ctx context.Context, actor *Participant, id int64, note
 		} else if err != nil {
 			return err
 		}
-		_, err = postItemCommentTx(t, log, actor, it, todoDoneMessage(td.Title, td.AnsweredChoice, note), false)
+		_, err = postItemCommentTx(t, log, actor, it, todoDoneMessage(td.Title, td.AnsweredChoice, note), "", false)
 		return err
 	})
 	if err != nil {

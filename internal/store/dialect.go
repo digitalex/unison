@@ -396,6 +396,9 @@ var addedColumns = []struct{ table, name, sqlite, pg string }{
 	{"workspaces", "instructions", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
 	{"workspaces", "instructions_path", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
 	{"workspaces", "instructions_updated_at", "INTEGER NOT NULL DEFAULT 0", "BIGINT NOT NULL DEFAULT 0"},
+	// #473: supporting material shown folded under a message's or idea comment's body.
+	{"messages", "details", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
+	{"idea_comments", "details", "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // addParticipantColumns adds addedColumns to databases created before them,

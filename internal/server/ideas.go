@@ -81,12 +81,13 @@ func (s *Server) listIdeaComments(w http.ResponseWriter, r *http.Request) {
 func (s *Server) addIdeaComment(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	var req struct {
-		Body string `json:"body"`
+		Body    string `json:"body"`
+		Details string `json:"details"`
 	}
 	if !ok || !decode(w, r, &req) {
 		return
 	}
-	c, evs, err := s.store.AddIdeaComment(r.Context(), actor(r), id, req.Body)
+	c, evs, err := s.store.AddIdeaCommentDetails(r.Context(), actor(r), id, req.Body, req.Details)
 	s.respond(w, http.StatusCreated, c, evs, err)
 }
 
