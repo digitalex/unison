@@ -98,3 +98,11 @@ export function matchRepoRef(s, i, before) {
   const length = m[1].length + 1 + m[2].length;
   return { owner: m[1], name: m[2], number: num[0], start: before.length - length, end: i + 1 + num[0].length };
 }
+
+// prPlaceholder is an example pull request URL for inputs (#480): on the
+// workspace's first connected repository, so Enterprise hosts show their own
+// host, else a generic github.com one.
+export function prPlaceholder(ctx = EMPTY) {
+  const r = ctx.repos[0];
+  return r ? prHref(r, 123) : "https://github.com/owner/repo/pull/123";
+}
