@@ -277,11 +277,13 @@ func closedPullRequestWebhook(event string, body []byte) (string, bool) {
 		num = p.Number
 	}
 	if num > 0 && p.Repository != nil {
-		if slug := strings.TrimSpace(p.Repository.FullName); slug != "" {
-			return fmt.Sprintf("https://github.com/%s/pull/%d", slug, num), p.PullRequest.Merged
-		}
+		// The repository's own URL carries its host (an Enterprise host
+		// included, #480); full_name alone can only assume github.com.
 		if repoURL := strings.TrimRight(strings.TrimSpace(p.Repository.HTMLURL), "/"); repoURL != "" {
 			return fmt.Sprintf("%s/pull/%d", repoURL, num), p.PullRequest.Merged
+		}
+		if slug := strings.TrimSpace(p.Repository.FullName); slug != "" {
+			return fmt.Sprintf("https://github.com/%s/pull/%d", slug, num), p.PullRequest.Merged
 		}
 	}
 	return "", false

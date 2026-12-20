@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -437,9 +436,6 @@ func deleteItemMessage(t *tx, log *eventLog, actor *Participant, m *Message) err
 
 // ---- PR links ----
 
-// githubPR matches GitHub pull request URLs, e.g. in a closing note.
-var githubPR = regexp.MustCompile(`https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+`)
-
 func validPRURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
@@ -481,10 +477,15 @@ func (s *Store) UnlinkPR(ctx context.Context, actor *Participant, itemID int64, 
 	})
 }
 
-// linkPRsInNote links every GitHub PR URL found in note to it (skipping
-// ones already linked), recording pr.linked for each new link.
+// linkPRsInNote links every pull request URL on a recognised GitHub host
+// (#480) found in note to it (skipping ones already linked), recording
+// pr.linked for each new link.
 func linkPRsInNote(t *tx, log *eventLog, actor *Participant, it *Item, note string) error {
-	for _, u := range githubPR.FindAllString(note, -1) {
+	hosts, err := workspacePRHosts(t, it.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	for _, u := range PRURLsIn(note, hosts) {
 		var id int64
 		err := t.QueryRow(`INSERT INTO item_prs (item_id, workspace_id, url, added_by, created_at) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (item_id, url) DO NOTHING RETURNING id`, it.ID, it.WorkspaceID, u, actor.ID, log.now).Scan(&id)
