@@ -742,7 +742,7 @@ function ArtifactViewer({
         ) : kind === "markdown" ? (
           mode === "preview" ? (
             <article className="artifact-doc">
-              <MemoMarkdown text={content || ""} />
+              <MemoMarkdown text={content || ""} tableTools />
             </article>
           ) : (
             <pre className="artifact-source">
