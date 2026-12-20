@@ -850,6 +850,8 @@ test("Feedback screen groups Open, In progress and a collapsed Closed drawer (#4
   assert.match(html, /In progress<span class="count">1<\/span>/);
   assert.match(html, /<button type="button" class="group-head" aria-expanded="false">[\s\S]*?Closed<\/span><span class="count">2<\/span>/);
   assert.ok(html.includes("Report 2") && !html.includes("Report 3") && !html.includes("Report 4"), "closed reports stay in the drawer");
+});
+
 test("Kanban cards show the waiting chip, in the accent tone when it waits on me (#478)", () => {
   const { default: Kanban } = KanbanModule;
   const card = (id, status, position) => ({ id, number: id, title: `Item ${id}`, status, position, prs: [], needs: [], created_by: 1, created_at: 1, updated_at: 1 });
