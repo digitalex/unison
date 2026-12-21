@@ -941,6 +941,8 @@ test("Artifacts name an agent's sponsor in the list and its sponsor and model in
   assert.match(viewer("plan.md"), /by 🪶 Quill<span class="agent-of"> \(agent of Alex · Opus\)<\/span>/);
   assert.match(viewer("spec.md"), /by 🐦 Tern<span class="agent-of"> \(agent of Ada\)<\/span>/, "no model: no trailing separator");
   assert.ok(!viewer("notes.md").includes("agent-of"));
+});
+
 test("Copy Markdown copies the raw body only, and hides for an empty body (#485)", () => {
   const { default: CopyMarkdownButton } = CopyMarkdownModule;
   const html = renderWithTheme(React.createElement(CopyMarkdownButton, { text: "**bold** [link](https://x.test)", className: "msg-action" }));
