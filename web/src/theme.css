@@ -2806,8 +2806,15 @@ html.resizing * {
     display: grid;
   }
 
+  /* Touch-size actions (reply, copy, link, eight reactions) are wider than
+     a phone: wrap onto a second row inside the message instead of running
+     off its left edge (#485). */
   .msg-actions {
     top: 34px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    height: auto;
+    max-width: calc(100% - 2 * var(--space-s));
   }
 
   /* A tap also "hovers": only the "…" button opens the actions. */
