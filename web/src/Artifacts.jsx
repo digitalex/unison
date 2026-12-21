@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { agentAttribution, rowAttribution, viewerAttribution } from "./artifactAttribution.js";
 import {
   ArrowLeft,
   Check,
@@ -284,6 +285,7 @@ function ArtifactListScreen({ artifacts, setArtifacts, opened, items, participan
                 art.updated_by || art.uploaded_by,
                 participants,
               );
+              const updaterAgent = updater ? agentAttribution(participants, art.updated_by || art.uploaded_by) : null;
               const hasCustomTitle = art.title && art.title !== art.name;
               const unread = opened ? artifactState(art, opened) : "";
               return (
@@ -318,6 +320,7 @@ function ArtifactListScreen({ artifacts, setArtifacts, opened, items, participan
                       <span>
                         Updated {ago(art.updated_at)}
                         {updater ? ` by ${updater}` : ""}
+                        {updaterAgent && <span className="agent-of">{rowAttribution(updaterAgent)}</span>}
                       </span>
                     </div>
                   </div>
@@ -621,6 +624,10 @@ function ArtifactViewer({
   const linkedNum = artifact.item_number || itemNum(linkedItem) || artifact.item_id;
   const uploader = actorDisplay(artifact.uploader_emoji, artifact.uploader_name, artifact.uploaded_by, participants);
   const updater = actorDisplay(artifact.updater_emoji, artifact.updater_name, artifact.updated_by, participants);
+  // The viewer names whoever it shows (the updater, else the uploader) with
+  // the agent's sponsor and model (#484).
+  const shownActor = updater ? artifact.updated_by : uploader ? artifact.uploaded_by : 0;
+  const shownAgent = agentAttribution(participants, shownActor);
   const hasCustomTitle = artifact.title && artifact.title !== artifact.name;
   const imageSrc = token ? blobUrl : `${artifact.raw_url}?v=${artifact.sha256}`;
 
@@ -684,6 +691,7 @@ function ArtifactViewer({
           <span>
             {artifact.version > 1 ? `Updated ${ago(artifact.updated_at)}` : `Uploaded ${ago(artifact.created_at)}`}
             {(updater || uploader) ? ` by ${updater || uploader}` : ""}
+            {shownAgent && <span className="agent-of">{viewerAttribution(shownAgent)}</span>}
           </span>
           {artifact.item_id && (
             <a

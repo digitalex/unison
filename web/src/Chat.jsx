@@ -5,6 +5,7 @@ import { itemNum } from "./backlogFormat.js";
 import { itemLink, messageHref, readIntParam, threadHref, withSearchParam } from "./nav.js";
 import Button from "./ui/Button.jsx";
 import CopyLinkButton from "./ui/CopyLinkButton.jsx";
+import CopyMarkdownButton from "./ui/CopyMarkdownButton.jsx";
 import { MentionProvider, MentionTextarea } from "./mentions.jsx";
 import Markdown, { refersToPR } from "./Markdown.jsx";
 import MessageFold from "./MessageFold.jsx";
@@ -786,6 +787,7 @@ function Message({ workspaceId, message, inThread = false, inMainLog = false, on
           <Reply aria-hidden="true" />
           Reply
         </Button>
+        <CopyMarkdownButton text={message.body} className="msg-action msg-copy-markdown" />
         {!message.pending && (
           <CopyLinkButton
             href={copyHref}

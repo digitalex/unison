@@ -31,6 +31,8 @@ let MentionModule;
 let AppThemeModule;
 let KanbanModule;
 let MessageDetailsModule;
+let ArtifactsModule;
+let CopyMarkdownModule;
 
 function collectSourceFiles(dir) {
   const out = [];
@@ -75,6 +77,8 @@ before(async () => {
   AppThemeModule = await vite.ssrLoadModule("/src/ui/AppTheme.jsx");
   KanbanModule = await vite.ssrLoadModule("/src/Kanban.jsx");
   MessageDetailsModule = await vite.ssrLoadModule("/src/MessageDetails.jsx");
+  ArtifactsModule = await vite.ssrLoadModule("/src/Artifacts.jsx");
+  CopyMarkdownModule = await vite.ssrLoadModule("/src/ui/CopyMarkdownButton.jsx");
 });
 
 after(async () => {
@@ -682,6 +686,12 @@ test("CopyLinkButton, SidebarResizer clamping, Chat, and ItemDialog render clean
   );
   assert.ok(chatHtml.includes('aria-label="Copy link to message"'));
   assert.ok(chatHtml.includes("α"));
+  // #485: a Copy Markdown button sits between Reply and Copy link.
+  const reply = chatHtml.indexOf('title="Reply in thread"');
+  const copyMd = chatHtml.indexOf('aria-label="Copy message as Markdown"');
+  const copyLink = chatHtml.indexOf('aria-label="Copy link to message"');
+  assert.ok(reply >= 0 && reply < copyMd && copyMd < copyLink, "Reply, Copy Markdown, Copy link in order");
+  assert.ok(chatHtml.includes('title="Copy Markdown"'));
 
   const ideasHtml = renderWithTheme(
     React.createElement(
@@ -1023,4 +1033,51 @@ test("Message details render folded under the body, outside the long-message fol
   assert.ok(chat.indexOf("<MessageDetails") > chat.indexOf("</MessageFold>"), "the fold wraps the body only");
   const dialog = fs.readFileSync(path.join(webRoot, "src/BacklogItemDialog.jsx"), "utf8");
   assert.equal((dialog.match(/<MessageDetails /g) || []).length, 2, "item thread rows and idea comments");
+});
+
+test("Artifacts name an agent's sponsor in the list and its sponsor and model in the viewer (#484)", () => {
+  const { default: Artifacts } = ArtifactsModule;
+  const people = [
+    { id: 1, name: "Alex", emoji: "🦊" },
+    { id: 2, name: "Quill", emoji: "🪶", sponsor: { display_name: "Alex" }, model: "Opus" },
+    { id: 3, name: "Tern", emoji: "🐦", sponsor: { display_name: "Ada" } },
+  ];
+  const art = (id, name, uploaded_by, updated_by, extra = {}) => ({
+    id, name, title: name, version: updated_by ? 2 : 1, size: 10, mime_type: "text/markdown", sha256: "x",
+    url: `/w/demo/artifacts/${name}`, raw_url: `/raw/${name}`, created_at: Date.now(), updated_at: Date.now(),
+    uploaded_by, updated_by, ...extra,
+  });
+  const artifacts = [
+    art(1, "plan.md", 2, 0, { uploader_name: "Quill", uploader_emoji: "🪶" }),
+    art(2, "notes.md", 1, 0, { uploader_name: "Alex", uploader_emoji: "🦊" }),
+    art(3, "spec.md", 1, 3, { uploader_name: "Alex", uploader_emoji: "🦊", updater_name: "Tern", updater_emoji: "🐦" }),
+    art(4, "orphan.md", 9, 0, { uploader_name: "Gone", uploader_emoji: "👻" }),
+  ];
+  const props = { artifacts, setArtifacts: () => {}, items: [], participants: people, workspace: { id: "demo" }, token: "", call: () => Promise.resolve([]), onError: () => {} };
+  const list = renderWithTheme(React.createElement(Artifacts, props));
+  const row = (name) => list.slice(list.indexOf(name), list.indexOf("artifact-row-actions", list.indexOf(name)));
+  assert.match(row("plan.md"), /by 🪶 Quill<span class="agent-of"> · agent of Alex<\/span>/);
+  assert.ok(!row("notes.md").includes("agent of"), "human uploads unchanged");
+  assert.match(row("spec.md"), /by 🐦 Tern<span class="agent-of"> · agent of Ada<\/span>/, "the updater is the shown actor");
+  assert.ok(row("orphan.md").includes("by 👻 Gone") && !row("orphan.md").includes("agent-of"), "unknown participant falls back");
+
+  const viewer = (file) => {
+    const html = renderWithTheme(React.createElement(Artifacts, { ...props, artifactFile: file }));
+    return html.slice(html.indexOf("artifact-meta-facts"), html.indexOf("artifact-meta-actions"));
+  };
+  assert.match(viewer("plan.md"), /by 🪶 Quill<span class="agent-of"> \(agent of Alex · Opus\)<\/span>/);
+  assert.match(viewer("spec.md"), /by 🐦 Tern<span class="agent-of"> \(agent of Ada\)<\/span>/, "no model: no trailing separator");
+  assert.ok(!viewer("notes.md").includes("agent-of"));
+});
+
+test("Copy Markdown copies the raw body only, and hides for an empty body (#485)", () => {
+  const { default: CopyMarkdownButton } = CopyMarkdownModule;
+  const html = renderWithTheme(React.createElement(CopyMarkdownButton, { text: "**bold** [link](https://x.test)", className: "msg-action" }));
+  assert.ok(html.includes('aria-label="Copy message as Markdown"'));
+  assert.ok(html.includes('title="Copy Markdown"'));
+  assert.ok(html.includes("msg-action"));
+  assert.ok(!html.includes("data-copied"), "idle until a copy succeeds");
+  assert.ok(!renderWithTheme(React.createElement(CopyMarkdownButton, { text: "" })).includes("<button"), "no button for an empty body");
+  const chat = fs.readFileSync(path.join(webRoot, "src/Chat.jsx"), "utf8");
+  assert.ok(chat.includes("<CopyMarkdownButton text={message.body}"), "copies message.body, not details");
 });
