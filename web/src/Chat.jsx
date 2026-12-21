@@ -5,6 +5,7 @@ import { STATUS_LABELS, ago, itemNum, name as participantName } from "./backlogF
 import { ideaHref, itemLink, messageHref, spaLink, topicHref, topicLink } from "./nav.js";
 import Button from "./ui/Button.jsx";
 import CopyLinkButton from "./ui/CopyLinkButton.jsx";
+import CopyMarkdownButton from "./ui/CopyMarkdownButton.jsx";
 import { MentionProvider, MentionTextarea } from "./mentions.jsx";
 import Markdown, { refersToPR } from "./Markdown.jsx";
 import MessageFold from "./MessageFold.jsx";
@@ -750,6 +751,7 @@ function Message({ workspaceId, message, onDone, isNew, participants, me, flashe
                 Reply
               </Button>
             )}
+            <CopyMarkdownButton text={message.body} className="msg-action msg-copy-markdown" />
             {!message.pending && (
               <CopyLinkButton
                 href={messageHref(message.id, workspaceId)}
