@@ -28,6 +28,7 @@ let AppThemeModule;
 let KanbanModule;
 let FeedbackModule;
 let MessageDetailsModule;
+let CopyMarkdownModule;
 
 function collectSourceFiles(dir) {
   const out = [];
@@ -69,6 +70,7 @@ before(async () => {
   KanbanModule = await vite.ssrLoadModule("/src/Kanban.jsx");
   FeedbackModule = await vite.ssrLoadModule("/src/Feedback.jsx");
   MessageDetailsModule = await vite.ssrLoadModule("/src/MessageDetails.jsx");
+  CopyMarkdownModule = await vite.ssrLoadModule("/src/ui/CopyMarkdownButton.jsx");
 });
 
 after(async () => {
@@ -676,6 +678,12 @@ test("CopyLinkButton, SidebarResizer clamping, Chat, and ItemDialog render clean
   );
   assert.ok(chatHtml.includes('aria-label="Copy link to message"'));
   assert.ok(chatHtml.includes("α"));
+  // #485: a Copy Markdown button sits between Reply and Copy link.
+  const reply = chatHtml.indexOf('title="Reply in thread"');
+  const copyMd = chatHtml.indexOf('aria-label="Copy message as Markdown"');
+  const copyLink = chatHtml.indexOf('aria-label="Copy link to message"');
+  assert.ok(reply >= 0 && reply < copyMd && copyMd < copyLink, "Reply, Copy Markdown, Copy link in order");
+  assert.ok(chatHtml.includes('title="Copy Markdown"'));
 
   const ideasHtml = renderWithTheme(
     React.createElement(
@@ -896,4 +904,16 @@ test("Message details render folded under the body, outside the long-message fol
   assert.ok(chat.indexOf("<MessageDetails") > chat.indexOf("</MessageFold>"), "the fold wraps the body only");
   const dialog = fs.readFileSync(path.join(webRoot, "src/BacklogItemDialog.jsx"), "utf8");
   assert.equal((dialog.match(/<MessageDetails /g) || []).length, 2, "item thread rows and idea comments");
+});
+
+test("Copy Markdown copies the raw body only, and hides for an empty body (#485)", () => {
+  const { default: CopyMarkdownButton } = CopyMarkdownModule;
+  const html = renderWithTheme(React.createElement(CopyMarkdownButton, { text: "**bold** [link](https://x.test)", className: "msg-action" }));
+  assert.ok(html.includes('aria-label="Copy message as Markdown"'));
+  assert.ok(html.includes('title="Copy Markdown"'));
+  assert.ok(html.includes("msg-action"));
+  assert.ok(!html.includes("data-copied"), "idle until a copy succeeds");
+  assert.ok(!renderWithTheme(React.createElement(CopyMarkdownButton, { text: "" })).includes("<button"), "no button for an empty body");
+  const chat = fs.readFileSync(path.join(webRoot, "src/Chat.jsx"), "utf8");
+  assert.ok(chat.includes("<CopyMarkdownButton text={message.body}"), "copies message.body, not details");
 });
