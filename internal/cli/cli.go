@@ -197,6 +197,9 @@ Chat:
                                      message (default: newest); --show prints
                                      how far you've read
   chat react <message-id> <emoji>    toggle your reaction: 👍 👎 ❤️ 💪 💯 🚀 🎉 😂
+  chat delete <message-id>           delete your own message or reply (a thread
+                                     root with replies stays as "(message
+                                     deleted)" so its replies keep their thread)
                                      (or +1, -1, heart, muscle, 100, rocket,
                                      party, laugh)
   activity [--limit N] [--before SEQ]
@@ -1927,7 +1930,7 @@ func (a *app) chat(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("%w: chat log | chat show <message-id> | chat send <text> | chat topics | chat read [<message-id>] [--topic T] [--show] | chat react <message-id> <emoji>", errUsage)
+		return fmt.Errorf("%w: chat log | chat show <message-id> | chat send <text> | chat topics | chat read [<message-id>] [--topic T] [--show] | chat react <message-id> <emoji> | chat delete <message-id>", errUsage)
 	}
 	switch args[0] {
 	case "log":
@@ -1940,6 +1943,8 @@ func (a *app) chat(args []string) error {
 		return a.chatTopics(args[1:])
 	case "react":
 		return a.chatReact(args[1:])
+	case "delete":
+		return a.chatDelete(args[1:])
 	case "read":
 		return a.chatRead(args[1:])
 	}
@@ -2217,6 +2222,10 @@ func (a *app) printMessage(people map[int64]store.Participant, m store.Message, 
 		thread = fmt.Sprintf(" (reply in thread #%d)", *m.ParentID)
 	}
 	when := time.UnixMilli(m.CreatedAt).Format("15:04")
+	if m.Deleted {
+		a.printf("%s[#%d %s] (message deleted)%s\n", indent, m.ID, when, thread)
+		return
+	}
 	body := strings.ReplaceAll(m.Body, "\n", "\n"+indent+"      ")
 	a.printf("%s[#%d %s] %s%s%s%s: %s%s%s\n", indent, m.ID, when, label(people, m.AuthorID), itemMarker(m), actionMarker(people, m), thread, body, a.messageDetailsMarker(m), reactionSummary(m))
 	if a.full {
@@ -2242,6 +2251,27 @@ func reactionSummary(m store.Message) string {
 		parts[i] = fmt.Sprintf("%s %d", r.Emoji, r.Count)
 	}
 	return "  · " + strings.Join(parts, " ")
+}
+
+// chatDelete deletes one of your own messages (#489).
+func (a *app) chatDelete(args []string) error {
+	args, err := positionalArgs("chat delete", args)
+	if err != nil {
+		return err
+	}
+	if len(args) != 1 {
+		return fmt.Errorf("%w: chat delete <message-id>", errUsage)
+	}
+	id, err := parseID(args[0])
+	if err != nil {
+		return err
+	}
+	var out map[string]any
+	if ok, err := a.call("DELETE", fmt.Sprintf("/messages/%d", id), nil, &out, true); !ok {
+		return err
+	}
+	a.printf("Deleted message #%d.\n", id)
+	return nil
 }
 
 // chatReact toggles your reaction on a message: puts it there, or takes it
@@ -3740,15 +3770,23 @@ func describeEvent(people map[int64]store.Participant, e store.Event) string {
 		}
 		return fmt.Sprintf("💬 [#%d] %s%s%s: %s%s", m.ID, who, actionMarker(people, m), where, m.Body, detailsMarker(m.Details, fmt.Sprintf("unison chat show %d", m.ID)))
 	case e.Type == "message.deleted":
-		var m store.Message
+		var m store.MessageDeleted
 		json.Unmarshal(e.Data, &m)
+		kept := ""
+		if m.Deleted && !m.Removed {
+			kept = " (its thread stays)"
+		}
 		if m.Item != nil {
-			return fmt.Sprintf("💬 %s deleted message #%d on #%d %q", who, m.ID, msgItemNum(m), m.Item.Title)
+			num := m.Item.Number
+			if num == 0 {
+				num = m.Item.ID
+			}
+			return fmt.Sprintf("💬 %s deleted message #%d on #%d %q%s", who, m.ID, num, m.Item.Title, kept)
 		}
 		if m.Idea != nil {
-			return fmt.Sprintf("💬 %s deleted message #%d on idea %d %q", who, m.ID, m.Idea.ID, m.Idea.Title)
+			return fmt.Sprintf("💬 %s deleted message #%d on idea %d %q%s", who, m.ID, m.Idea.ID, m.Idea.Title, kept)
 		}
-		return fmt.Sprintf("💬 %s deleted message #%d", who, m.ID)
+		return fmt.Sprintf("💬 %s deleted message #%d%s", who, m.ID, kept)
 	case strings.HasPrefix(e.Type, "backlog."):
 		var it store.Item
 		json.Unmarshal(e.Data, &it)

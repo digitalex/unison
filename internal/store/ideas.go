@@ -445,9 +445,9 @@ func (s *Store) ListIdeaComments(ctx context.Context, wsID string, ideaID int64)
 
 		var msgRows *sql.Rows
 		if d.PromotedItemID != nil {
-			msgRows, err = t.Query(selectMessages+` WHERE m.workspace_id = ? AND (m.idea_id = ? OR m.item_id = ?) ORDER BY m.created_at, m.id`, wsID, d.ID, *d.PromotedItemID)
+			msgRows, err = t.Query(selectMessages+` WHERE m.workspace_id = ? AND (m.idea_id = ? OR m.item_id = ?) AND m.body <> '' ORDER BY m.created_at, m.id`, wsID, d.ID, *d.PromotedItemID)
 		} else {
-			msgRows, err = t.Query(selectMessages+` WHERE m.workspace_id = ? AND m.idea_id = ? ORDER BY m.created_at, m.id`, wsID, d.ID)
+			msgRows, err = t.Query(selectMessages+` WHERE m.workspace_id = ? AND m.idea_id = ? AND m.body <> '' ORDER BY m.created_at, m.id`, wsID, d.ID)
 		}
 		msgs, err := scanMessages(msgRows, err)
 		if err != nil {
@@ -608,6 +608,9 @@ func (s *Store) deleteIdeaComment(ctx context.Context, actor *Participant, ideaI
 					actor.WorkspaceID, d.ID, commentID)
 			}
 			m, err := scanMessage(row)
+			if err == nil && m.Deleted {
+				err = ErrNotFound // a tombstone (#489) is no comment
+			}
 			if err == nil {
 				if m.AuthorID != actor.ID {
 					return fmt.Errorf("%w: only the author can delete a comment", ErrForbidden)
@@ -615,7 +618,7 @@ func (s *Store) deleteIdeaComment(ctx context.Context, actor *Participant, ideaI
 				if err := deleteItemMessage(t, log, actor, m); err != nil {
 					return err
 				}
-				return log.add(actor.WorkspaceID, "message.deleted", actor.ID, m)
+				return log.add(actor.WorkspaceID, "message.deleted", actor.ID, deletedEvent(m, true))
 			}
 			if !errors.Is(err, ErrNotFound) {
 				return err

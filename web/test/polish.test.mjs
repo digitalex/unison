@@ -954,3 +954,44 @@ test("Copy Markdown copies the raw body only, and hides for an empty body (#485)
   const chat = fs.readFileSync(path.join(webRoot, "src/Chat.jsx"), "utf8");
   assert.ok(chat.includes("<CopyMarkdownButton text={message.body}"), "copies message.body, not details");
 });
+
+test("own messages get a Delete action; tombstones keep their replies but say nothing (#489)", () => {
+  const { default: Chat } = ChatModule;
+  const participants = [
+    { id: 1, name: "Ada", emoji: "🦊" },
+    { id: 2, name: "Bob", emoji: "🐻" },
+  ];
+  const now = Date.now();
+  const html = renderWithTheme(
+    React.createElement(Chat, {
+      workspaceId: "ws_test",
+      messages: [
+        { id: 1, author_id: 1, body: "", details: "", created_at: now, reactions: [], deleted: true },
+        { id: 2, author_id: 2, body: "Reply under the tombstone", parent_id: 1, created_at: now, reactions: [] },
+        { id: 3, author_id: 1, body: "Mine", created_at: now, reactions: [] },
+        { id: 4, author_id: 2, body: "Theirs", created_at: now, reactions: [] },
+      ],
+      activity: [],
+      updateMessages: () => {},
+      newAfter: 0,
+      mention: null,
+      onMentioned: () => {},
+      items: [],
+      participants,
+      me: participants[0],
+      call: () => Promise.resolve([]),
+      onError: () => {},
+      shown: null,
+    }),
+  );
+  assert.ok(html.includes("Message deleted"), "tombstone label");
+  assert.ok(html.includes("msg-deleted"));
+  assert.ok(!html.includes('aria-label="Message #1"'), "a tombstone has no toolbar");
+  assert.match(html, /1 reply/i, "the tombstone still shows its thread");
+  const deletes = html.match(/aria-label="Delete message"/g) || [];
+  assert.equal(deletes.length, 1, "only your own live message can be deleted");
+  const mine = html.indexOf('aria-label="Message #3"');
+  const theirs = html.indexOf('aria-label="Message #4"');
+  const del = html.indexOf('aria-label="Delete message"');
+  assert.ok(mine < del && del < theirs, "the Delete action is on message #3");
+});

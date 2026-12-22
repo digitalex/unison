@@ -130,7 +130,7 @@ func (s *Store) ListTopics(ctx context.Context, actor *Participant) ([]ChatTopic
 				seen = topicSeen[dt.Key]
 			}
 			var unread int
-			if err := t.QueryRow(`SELECT COUNT(*) FROM messages WHERE workspace_id = ? AND idea_id = ? AND id > ? AND author_id <> ?`,
+			if err := t.QueryRow(`SELECT COUNT(*) FROM messages WHERE workspace_id = ? AND idea_id = ? AND id > ? AND author_id <> ? AND body <> ''`,
 				actor.WorkspaceID, dt.ID, seen, actor.ID).Scan(&unread); err != nil {
 				return err
 			}

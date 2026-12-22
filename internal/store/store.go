@@ -161,6 +161,10 @@ type Message struct {
 	// Legacy marks historical comments from the read-only item_comments or
 	// idea_comments tables returned alongside chat messages in unified threads.
 	Legacy bool `json:"legacy,omitempty"`
+	// Deleted marks a tombstone: a thread root its author deleted while it
+	// had replies, kept (with an empty body and details) so the thread
+	// keeps its root (#489).
+	Deleted bool `json:"deleted,omitempty"`
 }
 
 // NewMessage is a chat message to post: a reply in ParentID's thread,
@@ -1111,6 +1115,8 @@ func scanMessage(row interface{ Scan(...any) error }) (*Message, error) {
 	if parent.Valid {
 		m.ParentID = &parent.Int64
 	}
+	// Posting rejects an empty body, so an empty one is a tombstone (#489).
+	m.Deleted = m.Body == ""
 	if item.Valid {
 		m.ItemID = &item.Int64
 		m.ItemNumber = itemNum.Int64
@@ -1302,7 +1308,7 @@ func (s *Store) ItemMessages(ctx context.Context, wsID string, itemID int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	return s.withDetails(ctx, wsID)(scanMessages(s.db.QueryContext(ctx, selectMessages+` WHERE m.workspace_id = ? AND m.item_id = ? ORDER BY m.id`, wsID, realID)))
+	return s.withDetails(ctx, wsID)(scanMessages(s.db.QueryContext(ctx, selectMessages+` WHERE m.workspace_id = ? AND m.item_id = ? AND m.body <> '' ORDER BY m.id`, wsID, realID)))
 }
 
 // IdeaMessages returns the chat messages about an idea (including messages on

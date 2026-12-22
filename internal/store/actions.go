@@ -115,7 +115,10 @@ func (s *Store) SetDone(ctx context.Context, actor *Participant, messageID int64
 	var m *Message
 	evs, err := s.tx(ctx, func(t *tx, log *eventLog) error {
 		var err error
-		if m, err = scanMessage(t.QueryRow(selectMessages+` WHERE m.id = ? AND m.workspace_id = ?`, messageID, actor.WorkspaceID)); err != nil {
+		if m, err = scanMessage(t.QueryRow(selectMessages+` WHERE m.id = ? AND m.workspace_id = ?`, messageID, actor.WorkspaceID)); err == nil && m.Deleted {
+			err = ErrNotFound // a tombstone asks nobody to act (#489)
+		}
+		if err != nil {
 			return fmt.Errorf("message %d: %w", messageID, err)
 		}
 		changed, err := markDone(t, actor, messageID, done, log.now)

@@ -141,7 +141,7 @@ func attachExtras(t *tx, wsID string, items []*Item) error {
 	if err := countPerItem(t, `item_comments WHERE `+filter, args, func(it *Item, n int) { it.CommentCount = n }, byID); err != nil {
 		return err
 	}
-	return countPerItem(t, `messages WHERE item_id IS NOT NULL AND `+filter, args, func(it *Item, n int) {
+	return countPerItem(t, `messages WHERE item_id IS NOT NULL AND body <> '' AND `+filter, args, func(it *Item, n int) {
 		it.MessageCount = n
 		it.CommentCount += n
 	}, byID)
@@ -226,7 +226,7 @@ func (s *Store) ListComments(ctx context.Context, wsID string, itemID int64) ([]
 		return nil, err
 	}
 
-	msgRows, err := t.Query(selectMessages+` WHERE m.workspace_id = ? AND m.item_id = ? ORDER BY m.created_at, m.id`, wsID, it.ID)
+	msgRows, err := t.Query(selectMessages+` WHERE m.workspace_id = ? AND m.item_id = ? AND m.body <> '' ORDER BY m.created_at, m.id`, wsID, it.ID)
 	msgs, err := scanMessages(msgRows, err)
 	if err != nil {
 		return nil, err
@@ -355,6 +355,9 @@ func (s *Store) deleteComment(ctx context.Context, actor *Participant, itemID, c
 		if !legacyOnly {
 			m, err := scanMessage(t.QueryRow(selectMessages+` WHERE m.workspace_id = ? AND m.item_id = ? AND m.id = ?`,
 				actor.WorkspaceID, realItemID, commentID))
+			if err == nil && m.Deleted {
+				return fmt.Errorf("comment %d on #%d: %w", commentID, itemID, ErrNotFound)
+			}
 			if err == nil {
 				if m.AuthorID != actor.ID {
 					return fmt.Errorf("%w: only the author can delete a comment", ErrForbidden)
@@ -362,7 +365,7 @@ func (s *Store) deleteComment(ctx context.Context, actor *Participant, itemID, c
 				if err := deleteItemMessage(t, log, actor, m); err != nil {
 					return err
 				}
-				return log.add(actor.WorkspaceID, "message.deleted", actor.ID, m)
+				return log.add(actor.WorkspaceID, "message.deleted", actor.ID, deletedEvent(m, true))
 			}
 			if !errors.Is(err, ErrNotFound) {
 				return err

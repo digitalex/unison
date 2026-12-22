@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clearDraft, getDraft, resolveImageUploadInDraft, setDraft } from "./chatDrafts.js";
-import { Check, CircleAlert, CircleCheck, Ellipsis, ExternalLink, Lightbulb, ListChecks, ListPlus, MessageSquare, Pause, Play, Repeat, Reply, RotateCcw, Undo2, UserCheck, UserMinus, UserPlus, X } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, Ellipsis, ExternalLink, Lightbulb, ListChecks, ListPlus, MessageSquare, Pause, Play, Repeat, Reply, RotateCcw, Trash2, Undo2, UserCheck, UserMinus, UserPlus, X } from "lucide-react";
+import { canDeleteMessage, deleteLocally } from "./messageDelete.js";
 import { STATUS_LABELS, ago, itemNum, name as participantName } from "./backlogFormat.js";
 import { ideaHref, itemLink, messageHref, spaLink, topicHref, topicLink } from "./nav.js";
 import Button from "./ui/Button.jsx";
@@ -211,6 +212,21 @@ function GeneralChat({ workspaceId, messages, activity = [], updateMessages, new
       onError(err.message);
     }
   };
+  // remove deletes your own message (#489) at once, as the server will: a
+  // root with replies stays as a tombstone. A failed call puts it back.
+  const remove = async (m) => {
+    const before = messages.filter((x) => x.id === m.id || x.id === m.parent_id);
+    updateMessages((list) => deleteLocally(list, m.id));
+    try {
+      await call("DELETE", `/messages/${m.id}`);
+    } catch (err) {
+      updateMessages((list) => {
+        const back = list.filter((x) => !before.some((b) => b.id === x.id));
+        return [...back, ...before].sort((a, b) => a.id - b.id);
+      });
+      onError(err.message);
+    }
+  };
   // setDone marks a message that asks you to act done (or not), at once;
   // a failed call puts it back.
   const setDone = async (m, done) => {
@@ -254,6 +270,7 @@ function GeneralChat({ workspaceId, messages, activity = [], updateMessages, new
     flashed,
     onReply: () => startReply(root, m),
     onReact: (emoji) => react(m, emoji),
+    onDelete: canDeleteMessage(m, me) ? () => remove(m) : null,
     actionsOpen: actionsFor === m.id,
     onToggleActions: () => setActionsFor(actionsFor === m.id ? null : m.id),
   });
@@ -689,8 +706,9 @@ function useShowMessage(shown, messages, ready = true) {
   return flashed;
 }
 
-function Message({ workspaceId, message, onDone, isNew, participants, me, flashed, onReply, onReact, actionsOpen, onToggleActions, hideTopicChip = false, flat = false, children }) {
+function Message({ workspaceId, message, onDone, isNew, participants, me, flashed, onReply, onReact, onDelete, actionsOpen, onToggleActions, hideTopicChip = false, flat = false, children }) {
   const author = participants.find((p) => p.id === message.author_id);
+  if (message.deleted) return <DeletedMessage message={message} flashed={flashed}>{children}</DeletedMessage>;
   const asksMe = Boolean(me) && (message.action_for || []).includes(me.id);
   const needsMe = asksMe && !(message.done_by || []).includes(me.id);
   const mentioned = isNew && me && message.author_id !== me.id && new RegExp(`@(${me.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|all|everyone)\\b`, "i").test(message.body);
@@ -768,6 +786,7 @@ function Message({ workspaceId, message, onDone, isNew, participants, me, flashe
                 </button>
               );
             })}
+            {onDelete && <DeleteMessageButton onDelete={onDelete} />}
           </div>
           {/* Touch screens have no hover: this shows the actions instead. */}
           <button type="button" className="msg-more" aria-label="Message actions" aria-expanded={actionsOpen} onClick={onToggleActions}>
@@ -776,6 +795,54 @@ function Message({ workspaceId, message, onDone, isNew, participants, me, flashe
         </>
       )}
     </div>
+  );
+}
+
+// DeletedMessage is a tombstone: a thread root its author deleted while it
+// had replies (#489). It says only that, keeping its replies (children).
+function DeletedMessage({ message, flashed, children }) {
+  const created = new Date(message.created_at);
+  return (
+    <div id={`msg-${message.id}`} tabIndex={-1} className={["msg", "msg-deleted", flashed === message.id && "msg-flash"].filter(Boolean).join(" ")}>
+      <span className="avatar" aria-hidden="true">
+        <Trash2 />
+      </span>
+      <div>
+        <span className="msg-deleted-label">Message deleted</span>
+        <span className="time" title={created.toLocaleString()}>
+          {created.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · #{message.id}
+        </span>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// DeleteMessageButton deletes in two steps: the first click asks "Delete?",
+// the second deletes. The question goes away after 4 seconds or on blur.
+export function DeleteMessageButton({ onDelete }) {
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!asking) return;
+    const t = setTimeout(() => setAsking(false), 4000);
+    return () => clearTimeout(t);
+  }, [asking]);
+  return (
+    <Button
+      variant="ghost"
+      className={asking ? "msg-action msg-delete msg-delete-confirm" : "msg-action msg-delete"}
+      aria-label={asking ? "Confirm delete message" : "Delete message"}
+      title={asking ? "Click again to delete" : "Delete"}
+      onBlur={() => setAsking(false)}
+      onClick={() => {
+        if (!asking) return setAsking(true);
+        setAsking(false);
+        onDelete();
+      }}
+    >
+      <Trash2 aria-hidden="true" />
+      {asking && "Delete?"}
+    </Button>
   );
 }
 

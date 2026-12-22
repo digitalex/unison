@@ -50,6 +50,7 @@ import {
 import { rememberSeen, storedSeen } from "./chatRead.js";
 import UpdateBar from "./UpdateBar.jsx";
 import { versionWatch } from "./updatePrompt.js";
+import { applyMessageDeleted } from "./messageDelete.js";
 
 const EMPTY_REPOS = [];
 const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
@@ -625,7 +626,8 @@ export default function Workspace({ id, view, artifactFile = null, sectionSlug =
     if (!type.startsWith("message.") || !data?.id) return;
     const itemRef = data.item?.number || data.item_id;
     if (type === "message.deleted") {
-      setMessages((list) => list.filter((x) => x.id !== data.id));
+      // A root with replies stays as a tombstone; anything else goes (#489).
+      setMessages((list) => applyMessageDeleted(list, data));
       if (itemRef) {
         call("GET", `/backlog/${itemRef}`).then((it) => setBacklog((list) => withItem(list, it)), refused);
       }
