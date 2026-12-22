@@ -2747,6 +2747,34 @@ html.resizing * {
   height: 13px;
 }
 
+/* Delete your own message (#489): a quiet trash icon that asks first. */
+.msg-delete.button .lucide {
+  width: 13px;
+  height: 13px;
+}
+
+.msg-delete.button:hover,
+.msg-delete-confirm.button {
+  color: var(--danger);
+}
+
+/* A deleted thread root kept for its replies (#489). */
+.msg-deleted .avatar {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+}
+
+.msg-deleted .avatar .lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.msg-deleted-label {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 .msg-action:focus-visible,
 .msg-more:focus-visible {
   outline: var(--focus-ring-outline);

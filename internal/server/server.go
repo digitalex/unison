@@ -273,6 +273,7 @@ func (s *Server) routes() {
 	h("PUT "+ws+"/read", s.auth(s.markRead))
 	h("GET "+ws+"/actions", s.auth(s.listActions))
 	h("GET "+ws+"/messages/{id}", s.getMessage)
+	h("DELETE "+ws+"/messages/{id}", s.auth(s.deleteMessage))
 	h("PUT "+ws+"/messages/{id}/reactions/{emoji}", s.auth(s.react(true)))
 	h("DELETE "+ws+"/messages/{id}/reactions/{emoji}", s.auth(s.react(false)))
 	h("POST "+ws+"/messages/{id}/done", s.auth(s.markDone(true)))
@@ -1163,6 +1164,17 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request) {
 		evs, err = s.store.DeleteComment(r.Context(), actor(r), id, cid)
 	}
 	s.respond(w, http.StatusOK, map[string]any{"deleted": cid}, evs, err)
+}
+
+// deleteMessage deletes one of your own chat messages (#489); a thread root
+// with replies stays as a tombstone.
+func (s *Server) deleteMessage(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	evs, err := s.store.DeleteMessage(r.Context(), actor(r), id)
+	s.respond(w, http.StatusOK, map[string]any{"deleted": id}, evs, err)
 }
 
 // prURL reads the PR URL from a JSON body ({"url": ...}) or ?url=.
