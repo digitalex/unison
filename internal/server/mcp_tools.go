@@ -339,6 +339,21 @@ func (s *Server) registerMCPTools(srv *mcp.Server) {
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "chat_delete",
+		Description: "Delete one of your own chat messages or thread replies. A thread root with replies stays as a \"message deleted\" placeholder.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {
+		Workspace string `json:"workspace,omitempty" jsonschema:"Workspace ID (optional if bound)"`
+		MessageID int64  `json:"message_id" jsonschema:"Message ID"`
+	}) (*mcp.CallToolResult, any, error) {
+		ws, err := s.mcpWorkspace(ctx, in.Workspace)
+		if err != nil {
+			return mcpErrResult(err.Error()), nil, nil
+		}
+		path := fmt.Sprintf("/api/workspaces/%s/messages/%d", url.PathEscape(ws), in.MessageID)
+		return s.mcpCallJSON(ctx, http.MethodDelete, path, nil)
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "activity_list",
 		Description: "List recent workspace activity events.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in struct {

@@ -36,3 +36,41 @@ func TestMessageDetailsAPI(t *testing.T) {
 		t.Errorf("idea comment = %d %v", status, got)
 	}
 }
+
+func TestDeleteMessageAPI(t *testing.T) {
+	ts, st := newServer(t)
+	ws, _, _ := st.CreateWorkspace(t.Context(), "W", "", "")
+	_, ada, _, _ := joinMember(t, st, ws.ID, "Ada", "")
+	_, bob, _, _ := joinMember(t, st, ws.ID, "Bob", "")
+	base := ts.URL + "/api/workspaces/" + ws.ID
+
+	_, root := call(t, "POST", base+"/messages", ada, `{"body":"Root"}`)
+	rootID := strconv.Itoa(int(root["id"].(float64)))
+	_, reply := call(t, "POST", base+"/messages", bob, `{"body":"Reply","parent_id":`+rootID+`}`)
+	replyID := strconv.Itoa(int(reply["id"].(float64)))
+
+	if status, _ := call(t, "DELETE", base+"/messages/"+rootID, "", ""); status != http.StatusUnauthorized {
+		t.Errorf("unauthenticated delete = %d, want 401", status)
+	}
+	if status, _ := call(t, "DELETE", base+"/messages/"+rootID, bob, ""); status != http.StatusForbidden {
+		t.Errorf("delete by non-author = %d, want 403", status)
+	}
+	if status, got := call(t, "DELETE", base+"/messages/"+rootID, ada, ""); status != http.StatusOK || got["deleted"] != root["id"] {
+		t.Fatalf("delete root = %d %v", status, got)
+	}
+	if status, got := call(t, "GET", base+"/messages/"+rootID, ada, ""); status != http.StatusOK || got["deleted"] != true || got["body"] != "" {
+		t.Errorf("tombstone = %d %v", status, got)
+	}
+	if status, _ := call(t, "PUT", base+"/messages/"+rootID+"/reactions/+1", bob, ""); status != http.StatusNotFound {
+		t.Errorf("react on tombstone = %d, want 404", status)
+	}
+	if status, _ := call(t, "DELETE", base+"/messages/"+rootID, ada, ""); status != http.StatusNotFound {
+		t.Errorf("delete tombstone again = %d, want 404", status)
+	}
+	if status, _ := call(t, "DELETE", base+"/messages/"+replyID, bob, ""); status != http.StatusOK {
+		t.Errorf("delete reply = %d", status)
+	}
+	if status, _ := call(t, "GET", base+"/messages/"+rootID, ada, ""); status != http.StatusNotFound {
+		t.Errorf("tombstone after its last reply went = %d, want 404", status)
+	}
+}

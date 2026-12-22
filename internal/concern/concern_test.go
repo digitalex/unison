@@ -58,6 +58,8 @@ func TestFilter(t *testing.T) {
 		{"a comment that mentions her", event("comment.added", alex, store.CommentEvent{Comment: &store.Comment{Body: "@Ada?"}, Item: &store.Item{}}), true, true},
 		{"a comment on her item", event("comment.added", alex, store.CommentEvent{Comment: &store.Comment{Body: "Hm"}, Item: &store.Item{AssigneeID: id(ada)}}), true, true},
 		{"a deleted comment", event("comment.deleted", alex, nil), true, false},
+		{"a deleted message", event("message.deleted", alex, store.MessageDeleted{ID: 5, Deleted: true, Removed: true}), true, false},
+		{"a tombstone", event("message.created", alex, store.Message{ID: 9, Body: "", Deleted: true, ActionFor: []int64{ada}}), false, false},
 		{"a linked PR", event("pr.linked", alex, nil), true, false},
 		{"a new open item", event("backlog.added", alex, store.Item{}), true, true},
 		{"a new blocked item", event("backlog.added", alex, store.Item{Needs: []store.ItemNeed{{ID: 1, Number: 1, Status: store.StatusOpen}}}), true, false},

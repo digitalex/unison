@@ -46,7 +46,7 @@ func (f *Filter) Concerns(e store.Event) bool {
 		}
 		mine := ce.Item != nil && ce.Item.AssigneeID != nil && *ce.Item.AssigneeID == f.Me.ID
 		return !f.MentionsOnly || Mentions(ce.Comment.Body, f.Me.Name) || mine
-	case e.Type == "comment.deleted", strings.HasPrefix(e.Type, "pr."):
+	case e.Type == "comment.deleted", e.Type == "message.deleted", strings.HasPrefix(e.Type, "pr."):
 		return !f.MentionsOnly
 	case strings.HasPrefix(e.Type, "backlog."):
 		if !f.MentionsOnly {
@@ -131,7 +131,7 @@ func (f *Filter) requeued(it store.Item) bool {
 
 // MessageConcerns reports whether chat message m is unread and concerns Me.
 func (f *Filter) MessageConcerns(m store.Message) bool {
-	if m.ID <= f.ReadUpTo || m.AuthorID == f.Me.ID {
+	if m.ID <= f.ReadUpTo || m.AuthorID == f.Me.ID || m.Deleted {
 		return false
 	}
 	if !f.MentionsOnly {

@@ -114,6 +114,7 @@ WWW-Authenticate: Bearer resource_metadata="https://<origin>/.well-known/oauth-p
 | | `chat_send` | `POST .../messages` (`body`, `reply_to`, `item_id`, `action_required`) |
 | | `chat_read` | `GET/PUT .../read` |
 | | `chat_react` | `PUT/DELETE .../messages/{id}/reactions/{emoji}` |
+| | `chat_delete` | `DELETE .../messages/{id}` |
 | | `activity_list` | `GET .../activity` |
 | | `actions_list` | `GET .../actions` |
 | | `action_done` | `POST/DELETE .../messages/{id}/done` |
