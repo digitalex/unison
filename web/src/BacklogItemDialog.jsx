@@ -1140,14 +1140,16 @@ function ItemThread({ item, path, messages = [], updateMessages, participants, m
     const liveForItem = [];
     for (const m of messages) {
       liveById.set(m.id, m);
-      if (m.item_id === item.id) liveForItem.push(m);
+      if (m.item_id === item.id && !m.deleted) liveForItem.push(m);
     }
     const seenMsgIds = new Set();
-    const out = base.map((e) => {
-      if (e.legacy) return e;
-      seenMsgIds.add(e.id);
-      return liveById.get(e.id) || e;
-    });
+    const out = [];
+    for (const e of base) {
+      if (!e.legacy) seenMsgIds.add(e.id);
+      const live = e.legacy ? e : liveById.get(e.id) || e;
+      // Deleted in chat meanwhile (#489): a tombstone has no place in the thread.
+      if (!live.deleted) out.push(live);
+    }
     for (const m of liveForItem) {
       if (!seenMsgIds.has(m.id)) out.push(m);
     }
