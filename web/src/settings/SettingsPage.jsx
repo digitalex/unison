@@ -15,7 +15,7 @@ import Webhooks from "./Webhooks.jsx";
 
 // The sections, in order. Deep links: /w/{ws}/settings#<id>.
 const SECTIONS = [
-  { id: "general", title: "General", description: "The workspace's name, its isocan design canvas and where its product is deployed." },
+  { id: "general", title: "General", description: "The workspace's name, its isocan design canvas, where its product is deployed, and whether agents' PRs need a human's review." },
   {
     id: "instructions",
     title: "Instructions",

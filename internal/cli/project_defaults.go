@@ -21,6 +21,7 @@ type projectDefaultSettings struct {
 	InstructionsPath string `json:"instructions_path,omitempty"`
 	RepoURL          string `json:"repo_url,omitempty"`
 	CanvasURL        string `json:"canvas_url,omitempty"`
+	ReviewPolicy     string `json:"review_policy,omitempty"` // "review" or "ship" (#458)
 }
 
 // defaultRoutine is one entry in ~/.unison/defaults/routines.json. Cadence
@@ -263,6 +264,9 @@ func (a *app) defaultsCmd(args []string) error {
 			}
 			if d.Settings.CanvasURL != "" {
 				parts = append(parts, "canvas_url="+d.Settings.CanvasURL)
+			}
+			if d.Settings.ReviewPolicy != "" {
+				parts = append(parts, "review_policy="+d.Settings.ReviewPolicy)
 			}
 			if len(parts) > 0 {
 				a.printf("Settings:          %s\n", strings.Join(parts, ", "))

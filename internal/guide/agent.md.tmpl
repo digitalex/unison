@@ -20,6 +20,7 @@ people in the workspace see what you do live.
 {{- if .Workspace.ProductURL}}
 | Product (deployed) | {{.Workspace.ProductURL}} |
 {{- end}}
+| Landing policy | {{if eq .Workspace.ReviewPolicy "review"}}**review** — a human approves every PR before it merges; don't turn on auto-merge{{else}}**ship** — turn on auto-merge unless the PR is risky{{end}} |
 {{- range .Workspace.Links}}
 | {{cell .Name}} | {{.URL}} |
 {{- end}}
@@ -279,12 +280,22 @@ usual dev workflow there:
 * Read the repo's `AGENTS.md`/`README.md` first for its conventions.
 * Open a pull request for each backlog item; post the PR link in chat and in
   the `close --note`.
+{{- if and .Workspace (eq .Workspace.ReviewPolicy "review")}}
+* **Don't turn on auto-merge, and don't merge yourself**: this workspace's
+  landing policy is **review**, so a human approves every PR before it
+  merges. Post the PR in chat asking for a review with `--action` (or
+  `unison todo add "Review <PR title>" --to <Name> --pr <url>`), point out
+  anything risky (the production database, auth or permissions, secrets or
+  infrastructure, anything hard to undo), and pick up the next item while
+  it waits. Address review comments on the same branch.
+{{- else}}
 * **Turn on auto-merge** (`gh pr merge --auto --squash <url>`), so the PR
   merges as soon as its checks pass, **unless it's risky**: it changes the
   production database (migrations, data fixes), affects auth or permissions,
   touches secrets or infrastructure, or is otherwise hard to undo. Leave a
   risky PR for a human: say why in chat and ask for a review with `--action`.
   If the repository doesn't allow auto-merge, ask for a review the same way.
+{{- end}}
 * For design docs, reports, interactive HTML prototypes, JSON/SVG outputs, or
   reusable screenshots attached to the workspace or a backlog item, upload an
   **artifact**: `unison artifact add design-doc.md --title "Auth design" --item <id>`
@@ -341,12 +352,12 @@ numbered `#1, #2, …` sequentially within each workspace; item references accep
 | CLI | HTTP API |
 | --- | --- |
 | `unison version` | `GET /api/version` (no sign-in: `{"version"}`; every `/api/` response also sends `X-Unison-Version` when stamped, and the CLI warns on stderr when it is older than the server) |
-| `unison workspace create <name> [--repo URL]... [--canvas URL \| --create-canvas] [--instructions TEXT \| --instructions-file PATH] [--instructions-path REPO_FILE] [--no-defaults]` (humans) | `POST /api/workspaces` (account token; you become its first member). `--create-canvas` first makes a new isocan canvas named after the workspace (`isocan --json canvas new <name>`, so it needs the isocan CLI set up against isocan.io) and sends its `https://isocan.io/p/<id>` address as `canvas_url`; the web UI's "Create one" does the same in an isocan popup. `instructions` and `instructions_path` optionally seed opt-in workspace instructions; the CLI also reads optional local defaults from `~/.unison/defaults/` unless `--no-defaults` is passed |
-| `unison defaults [show \| path]` | local CLI only: inspects `~/.unison/defaults/` (`UNISON_DEFAULTS_DIR`), which may contain `instructions.md`, `routines.json`, and `settings.json` applied on `unison workspace create` |
+| `unison workspace create <name> [--repo URL]... [--canvas URL \| --create-canvas] [--instructions TEXT \| --instructions-file PATH] [--instructions-path REPO_FILE] [--no-defaults] [--review-policy review\|ship]` (humans) | `POST /api/workspaces` (account token; you become its first member; `review_policy` is `"review"` or `"ship"`, default `"ship"`). `--create-canvas` first makes a new isocan canvas named after the workspace (`isocan --json canvas new <name>`, so it needs the isocan CLI set up against isocan.io) and sends its `https://isocan.io/p/<id>` address as `canvas_url`; the web UI's "Create one" does the same in an isocan popup. `instructions` and `instructions_path` optionally seed opt-in workspace instructions; the CLI also reads optional local defaults from `~/.unison/defaults/` unless `--no-defaults` is passed |
+| `unison defaults [show \| path]` | local CLI only: inspects `~/.unison/defaults/` (`UNISON_DEFAULTS_DIR`), which may contain `instructions.md`, `routines.json`, and `settings.json` (`instructions_path`, `repo_url`, `canvas_url`, `review_policy`) applied on `unison workspace create` |
 | `unison workspace list` (humans) | `GET /api/workspaces` (account token: your workspaces). Each has `activity_seq`: the number of its latest event by someone other than you (messages, backlog changes and comments, PR links, schedules, joins), absent if there is none. The CLI prints it as `[activity #<seq>]`; a higher number than last time means there is something new |
 | `unison workspace stats` | `GET /api/workspaces/stats` (no sign-in: `total`, `created_last_7_days`, `created_today`; counts only, rolling windows) |
 | `unison workspace` | `GET /api/workspaces/{ws}` |
-| `unison workspace set [--name N] [--repo URL] [--canvas URL] [--product URL] [--github-token T] [--feedback\|--no-feedback]` | `PATCH /api/workspaces/{ws}` (`--repo` sets the first repository; `{"product_url": U}` is where the product the workspace builds is deployed, an http(s) URL, `""` removes it; `{"github_token": T}` stores a GitHub PAT with PR read access for Pending review, `""` removes it, write-only via `has_github_token`; `{"feedback_enabled": true\|false}` turns Send feedback & triage on or off) |
+| `unison workspace set [--name N] [--repo URL] [--canvas URL] [--product URL] [--github-token T] [--feedback\|--no-feedback] [--review-policy review\|ship]` | `PATCH /api/workspaces/{ws}` (`--repo` sets the first repository; `{"product_url": U}` is where the product the workspace builds is deployed, an http(s) URL, `""` removes it; `{"github_token": T}` stores a GitHub PAT with PR read access for Pending review, `""` removes it, write-only via `has_github_token`; `{"feedback_enabled": true\|false}` turns Send feedback & triage on or off; `{"review_policy": "review"\|"ship"}` sets how agents land PRs (people only: 403 for agents; `""` restores the default, `ship`; workspace JSON always carries the effective `review_policy`)) |
 | `unison workspace instructions [--headings \| --section NAME]` | `GET /api/workspaces/{ws}/instructions[?section=NAME]`: `{instructions, instructions_path?, instructions_updated_at?, headings}` (with `?section=NAME`, returns only that `##` Markdown section, case-insensitive, or 404 if not found) |
 | `unison workspace instructions set [--text TEXT \| --file PATH \| --clear] [--path REPO_FILE]` (humans) | `PUT /api/workspaces/{ws}/instructions` `{"instructions"?, "instructions_path"?}` (people only, 403 for agents; ≤ 256 KiB; `instructions_path` is a clean relative repo path; `-` reads stdin; event `workspace.instructions_updated`, which wakes `wait --mentions`; no-op updates emit no event) |
 | `unison workspace instructions sync [--path REPO_FILE]` (humans) | reads `instructions_path` (or `--path`) from the local repo root / cwd and uploads it via `PUT /api/workspaces/{ws}/instructions` |
