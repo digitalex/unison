@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -199,6 +200,12 @@ func TestPauseAndResumeItems(t *testing.T) {
 	}
 	if _, _, err := s.StartItem(ctx, a, it1.Number); !errors.Is(err, ErrConflict) {
 		t.Errorf("starting paused item err = %v, want ErrConflict", err)
+	} else if msg := err.Error(); strings.Contains(msg, "resume it first") || !strings.Contains(msg, "do not renew or resume unless asked") {
+		// #493: the refusal must not tell an agent to undo a person's pause.
+		t.Errorf("paused start error = %q", msg)
+	}
+	if got, _, _ := s.GetItem(ctx, a.WorkspaceID, it1.Number); got.Status != StatusPaused || got.LeaseExpiresAt != nil {
+		t.Errorf("refused start changed the item: status %s, lease %v", got.Status, got.LeaseExpiresAt)
 	}
 
 	// ListBacklog("") includes paused items in priority order; --status paused filters to paused.

@@ -3717,6 +3717,11 @@ func describeEvent(people map[int64]store.Participant, e store.Event) string {
 			if it.AssigneeID != nil {
 				line += " → " + label(people, *it.AssigneeID)
 			}
+			if it.Status == store.StatusPaused {
+				line += " (paused)"
+			}
+		case "backlog.paused":
+			line += " (lease cleared; stop work and do not renew until resumed)"
 		}
 		return line
 	case e.Type == "participant.joined":
