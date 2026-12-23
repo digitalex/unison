@@ -64,7 +64,8 @@ func (f *Filter) Concerns(e store.Event) bool {
 			// An unassigned main-Backlog item is work to pick up (#90); custom
 			// section items (#919) and blocked items (#921) are parked.
 			return it.SectionID == nil && !it.IsBlocked()
-		case "backlog.assigned", "backlog.started":
+		case "backlog.assigned", "backlog.started", "backlog.paused":
+			// Someone else pausing your item tells you to stop (#493).
 			return it.AssigneeID != nil && *it.AssigneeID == f.Me.ID
 		case "backlog.updated":
 			return f.notifySection(it)
