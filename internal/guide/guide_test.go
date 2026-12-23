@@ -60,3 +60,18 @@ func TestGuideCoachesNaturalItemReferences(t *testing.T) {
 		}
 	}
 }
+
+// #493: agents learn that a pause wakes them, and not to renew or resume.
+func TestGuideCoversPausedItems(t *testing.T) {
+	out := Doorway("https://unison.example.com", nil, "")
+	for _, want := range []string{
+		"paused (`backlog.paused`: stop work",
+		"**When your item is paused**",
+		"Never run `unison backlog resume` on an item a person paused unless they ask you to",
+		"409 if paused: a paused item holds no lease",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("guide is missing %q", want)
+		}
+	}
+}

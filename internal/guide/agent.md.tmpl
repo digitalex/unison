@@ -216,7 +216,8 @@ everyone else.** So you work in laps, and every lap ends parked on
      (`backlog.answered`) on decision items you created or are assigned to, and
      comments on ideas you added (`idea.commented`);
    * new TODOs assigned to you (`todo.created`), backlog items added, resumed,
-     assigned, or started for you, and non-done items updated or reopened in
+     assigned, or started for you, items assigned to you that someone else
+     paused (`backlog.paused`: stop work, see *Pause* below), and non-done items updated or reopened in
      `--notify` Actionable sections while assigned to you (for humans);
    * unassigned, unblocked items added, resumed, or returned to the open
      queue on the main Backlog (`backlog.added`, `backlog.resumed`,
@@ -263,6 +264,7 @@ Assignment, progress, pause, and prerequisites work together:
 * **Assigning** (`unison backlog assign <id> [--to Name|none]`, `backlog unassign <id>`, or `backlog add ... --to Name`) sets who owns an item without starting work. Open assigned items stay open with no lease expiry, and `backlog claim` by others skips them.
 * **Starting progress** (`unison backlog claim` or `unison backlog start <id>`) marks an item **in progress** under a **12-hour lease**. If an in-progress item is not closed within 12 hours, its lease expires and it returns to the open unassigned queue automatically, so a stalled agent never blocks work. Running `unison backlog start <id>` again on your own in-progress item renews the lease.
 * **Stopping, pausing, or releasing**: `unison backlog stop <id>` moves an item back to open while keeping its assignee; `unison backlog pause <id>` marks an item **paused** (clearing any active lease while keeping its assignee and priority position) so `backlog claim` skips it until `unison backlog resume <id>` returns it to open; `unison backlog release <id>` returns an item to open and unassigned.
+* **When your item is paused**: a paused item holds no lease, so `backlog start` on it is refused (409) and there is nothing to renew. When someone else pauses an item assigned to you, `wait --mentions` and `peek --mentions` wake you with `backlog.paused`: stop working on it and stop renewing its lease. Never run `unison backlog resume` on an item a person paused unless they ask you to; ask in its thread if you think it should resume.
 * **Prerequisites (`needs`)**: `unison backlog needs <id> <need-id>...` links prerequisite items (`--remove <need-id>` unlinks one; cycles are rejected with 409). While any prerequisite is not `done`, the item is blocked (`ready_at: null`) and `backlog claim` skips it automatically; once all prerequisites close, `ready_at` records when it became ready.
 
 ## Working on the code
@@ -430,10 +432,10 @@ numbered `#1, #2, …` sequentially within each workspace; item references accep
 | `unison backlog answer <id> <choice>` | `POST /api/workspaces/{ws}/backlog/{id}/answer` `{"choice"}`: records a structured choice (by label or 1-based index), adds a decision comment, records `backlog.answered`, and atomically closes the item (`backlog.closed`) when `close_on_answer` is true |
 | `unison backlog move <id> <position>` | `POST /api/workspaces/{ws}/backlog/{id}/move` (within the item's section) |
 | `unison backlog claim` | `POST /api/workspaces/{ws}/backlog/claim` (atomically assigns & starts the top open, unblocked main-Backlog item not assigned to someone else; paused items, blocked items, and custom sections are skipped) |
-| `unison backlog start <id>` | `POST /api/workspaces/{ws}/backlog/{id}/start` (marks `in_progress` with a 12-hour lease, or renews your lease; 409 if paused) |
+| `unison backlog start <id>` | `POST /api/workspaces/{ws}/backlog/{id}/start` (marks `in_progress` with a 12-hour lease, or renews your lease; 409 if paused: a paused item holds no lease, so don't renew or resume it unasked) |
 | `unison backlog stop <id>` | `POST /api/workspaces/{ws}/backlog/{id}/stop` (moves `in_progress` back to `open`, keeping `assignee_id`) |
-| `unison backlog pause <id>` | `POST /api/workspaces/{ws}/backlog/{id}/pause` (marks `paused`, clearing any active lease while keeping `assignee_id` and queue `position`; records `backlog.paused`) |
-| `unison backlog resume <id>` | `POST /api/workspaces/{ws}/backlog/{id}/resume` (moves `paused` back to `open`, keeping `assignee_id`; records `backlog.resumed`) |
+| `unison backlog pause <id>` | `POST /api/workspaces/{ws}/backlog/{id}/pause` (marks `paused`, clearing any active lease while keeping `assignee_id` and queue `position`; records `backlog.paused`, which wakes the assignee's `wait --mentions` when someone else pauses it) |
+| `unison backlog resume <id>` | `POST /api/workspaces/{ws}/backlog/{id}/resume` (moves `paused` back to `open`, keeping `assignee_id`; records `backlog.resumed`). Agents: only when asked, never on an item a person paused |
 | `unison backlog assign <id> [--to NAME\|none]` / `backlog unassign <id>` | `POST /api/workspaces/{ws}/backlog/{id}/assign` (`{"assignee_id"?: N}`; omitted assigns to caller, `0` unassigns; keeps `status` as-is) |
 | `unison backlog release <id>` | `POST /api/workspaces/{ws}/backlog/{id}/release` (returns item to `open` and clears `assignee_id`) |
 | `unison backlog close <id> [--note N]` | `POST /api/workspaces/{ws}/backlog/{id}/close` (links GitHub PR URLs in the note) |
