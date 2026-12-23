@@ -5,6 +5,7 @@ import { itemLink } from "./nav.js";
 import { MentionTextarea } from "./mentions.jsx";
 import { triggerInlineRun } from "./recurringRun.js";
 import { isOnDemand, sortSchedules, withSchedule } from "./routines.js";
+import { formatCadenceLabel, normalizeTimeOfDayForSave, pickerTimeOfDay } from "./scheduleTime.js";
 import { useKeyShortcut } from "./shortcuts.jsx";
 import Button from "./ui/Button.jsx";
 import Dialog from "./ui/Dialog.jsx";
@@ -13,9 +14,10 @@ import { Input, Select } from "./ui/Input.jsx";
 import ScreenHead from "./ui/ScreenHead.jsx";
 
 // Routines (#113, #120, #419): a top-level screen listing repeatable tasks that
-// add a backlog item at the top of the queue every hour (#295), every day,
-// every week on a given day, or manually on demand (#419). Clicking a row opens
-// the routine to edit, run now, or delete it.
+// add a backlog item at the top of the queue every hour (#295), every day or
+// every week on a given day at an optional Pacific time (default 00:00 PT,
+// #417), or manually on demand (#419). Clicking a row opens the routine to
+// edit, run now, or delete it.
 
 const WEEKDAYS = [
   ["mon", "Monday"],
@@ -27,13 +29,9 @@ const WEEKDAYS = [
   ["sun", "Sunday"],
 ];
 
-// cadenceLabel is "Hourly", "Daily", "Weekly on Mon", or "On demand".
+// cadenceLabel is "Hourly", "Daily [at HH:MM PST]", "Weekly on Mon [at HH:MM PST]", or "On demand".
 export function cadenceLabel(s) {
-  if (s.cadence === "on_demand") return "On demand";
-  if (s.cadence === "hourly") return "Hourly";
-  if (s.cadence !== "weekly") return "Daily";
-  const day = WEEKDAYS.find(([id]) => id === s.weekday);
-  return `Weekly on ${day ? day[1].slice(0, 3) : s.weekday}`;
+  return formatCadenceLabel(s);
 }
 
 function nextRun(ms) {
@@ -211,11 +209,24 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
   const [body, setBody] = useState(schedule?.body || "");
   const [cadence, setCadence] = useState(schedule?.cadence || "daily");
   const [weekday, setWeekday] = useState(schedule?.weekday || "mon");
+  const [timeOfDay, setTimeOfDay] = useState(() => pickerTimeOfDay(schedule?.time_of_day));
   const [busy, setBusy] = useState(false);
   const path = schedule ? `/schedules/${schedule.id}` : "/schedules";
+  const changeCadence = (next) => {
+    setCadence(next);
+    if ((next === "daily" || next === "weekly") && !timeOfDay) {
+      setTimeOfDay(pickerTimeOfDay(""));
+    }
+  };
   const save = async (e) => {
     e.preventDefault();
-    const payload = { title, body, cadence, weekday: cadence === "weekly" ? weekday : "" };
+    const payload = {
+      title,
+      body,
+      cadence,
+      weekday: cadence === "weekly" ? weekday : "",
+      time_of_day: normalizeTimeOfDayForSave(cadence, timeOfDay),
+    };
     if (!schedule) {
       onClose();
       return add(payload);
@@ -244,6 +255,7 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
     }
   };
   const showNextRun = Boolean(schedule && cadence !== "on_demand" && schedule.next_due_at > 0);
+  const displayTime = normalizeTimeOfDayForSave(cadence, timeOfDay) || "00:00";
   return (
     <Dialog title={schedule ? "Routine" : "New routine"} onClose={onClose} className="item-dialog">
       <form className="form item-form" onSubmit={save} onKeyDown={submitOnModEnter}>
@@ -255,7 +267,7 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
         </Field>
         <div className="schedule-when">
           <Field label="Repeats">
-            <Select value={cadence} onChange={(e) => setCadence(e.target.value)}>
+            <Select value={cadence} onChange={(e) => changeCadence(e.target.value)}>
               <option value="hourly">Hourly</option>
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
@@ -273,13 +285,18 @@ function ScheduleDialog({ schedule, run, add, saved, removed, onRan, onClose }) 
               </Select>
             </Field>
           )}
+          {(cadence === "daily" || cadence === "weekly") && (
+            <Field label="Time (PST)">
+              <Input type="time" value={timeOfDay} onChange={(e) => setTimeOfDay(e.target.value)} />
+            </Field>
+          )}
         </div>
         <p className="muted field-description">
           {cadence === "on_demand"
             ? "Runs manually whenever you click Run now (or run unison schedule run) to add this as a new item at the top of the backlog. If the last run is still open, it's noted on that item instead."
             : cadence === "hourly"
               ? "Each run adds this as a new item at the top of the backlog at the top of every hour. If the last run is still open, the first missed hour is noted on that item and later ones are skipped quietly until it closes."
-              : "Each run adds this as a new item at the top of the backlog at 00:00 server time. If the last run is still open, it's noted on that item instead."}
+              : `Each run adds this as a new item at the top of the backlog at ${displayTime} Pacific time. If the last run is still open, it's noted on that item instead.`}
           {showNextRun && ` Next run: ${nextRun(schedule.next_due_at)}.`}
         </p>
         <div className="actions-row dialog-actions">

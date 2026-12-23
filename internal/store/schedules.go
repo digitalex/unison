@@ -6,21 +6,35 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 )
 
+// pacificLocation is America/Los_Angeles (Pacific time), falling back to fixed
+// PST (-08:00) if tzdata is unavailable.
+var pacificLocation = loadPacificLocation()
+
+func loadPacificLocation() *time.Location {
+	if loc, err := time.LoadLocation("America/Los_Angeles"); err == nil {
+		return loc
+	}
+	return time.FixedZone("PST", -8*3600)
+}
+
 // Schedule is a routine or recurring task: a backlog item that comes due daily,
-// or weekly on a weekday, at 00:00 server time (#111), hourly at the top of
-// every hour (#295), or manually on demand (#419). Due runs become backlog
-// items at the top of the backlog (#112).
+// or weekly on a weekday, at an optional Pacific time of day (default 00:00 PT,
+// #111, #417), hourly at the top of every hour (#295), or manually on demand
+// (#419). Due runs become backlog items at the top of the backlog (#112).
 type Schedule struct {
 	ID          int64  `json:"id"`
 	WorkspaceID string `json:"workspace_id"`
 	Title       string `json:"title"`
 	Body        string `json:"body"`
-	Cadence     string `json:"cadence"`           // "hourly", "daily", "weekly" or "on_demand"
-	Weekday     string `json:"weekday,omitempty"` // "mon" … "sun", for weekly
+	Cadence     string `json:"cadence"`               // "hourly", "daily", "weekly" or "on_demand"
+	Weekday     string `json:"weekday,omitempty"`     // "mon" … "sun", for weekly
+	TimeOfDay   string `json:"time_of_day,omitempty"` // "HH:MM" (24-hour Pacific time); "" means 00:00
 	CreatedBy   int64  `json:"created_by"`
 	CreatedAt   int64  `json:"created_at"`
 	NextDueAt   int64  `json:"next_due_at"`
@@ -28,20 +42,22 @@ type Schedule struct {
 
 // ScheduleInput holds the fields for adding a schedule.
 type ScheduleInput struct {
-	Title   string `json:"title"`
-	Body    string `json:"body"`
-	Cadence string `json:"cadence"`
-	Weekday string `json:"weekday"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	Cadence   string `json:"cadence"`
+	Weekday   string `json:"weekday"`
+	TimeOfDay string `json:"time_of_day,omitempty"`
 }
 
-// SchedulePatch holds optional schedule field updates. Changing the cadence
-// or weekday moves the next run to the new cadence's next boundary (or clears
-// it when switching to on_demand).
+// SchedulePatch holds optional schedule field updates. Changing the cadence,
+// weekday, or effective time_of_day moves the next run to the new cadence's
+// next boundary (or clears it when switching to on_demand).
 type SchedulePatch struct {
-	Title   *string `json:"title"`
-	Body    *string `json:"body"`
-	Cadence *string `json:"cadence"`
-	Weekday *string `json:"weekday"`
+	Title     *string `json:"title"`
+	Body      *string `json:"body"`
+	Cadence   *string `json:"cadence"`
+	Weekday   *string `json:"weekday"`
+	TimeOfDay *string `json:"time_of_day"`
 }
 
 const (
@@ -88,15 +104,71 @@ func dbNextDueAt(cadence string, nextDueAt int64) int64 {
 	return nextDueAt
 }
 
-// nextDue is the first 00:00 strictly after now (in now's location, the
-// server's time zone) that falls on the cadence: any day, or the weekday.
-// Hourly, it is the next top of the hour.
-func nextDue(now time.Time, cadence, weekday string) time.Time {
+// checkTimeOfDay validates and canonicalizes an optional 24-hour time of day
+// ("H:MM" or "HH:MM", 00:00–23:59) to "HH:MM". Empty string means midnight.
+// Hourly (and on_demand) schedules do not accept a non-empty time_of_day.
+func checkTimeOfDay(cadence, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if cadence != CadenceDaily && cadence != CadenceWeekly {
+		return "", fmt.Errorf("%w: only daily and weekly schedules accept time_of_day", ErrInvalid)
+	}
+	hStr, mStr, ok := strings.Cut(raw, ":")
+	if !ok || len(hStr) < 1 || len(hStr) > 2 || len(mStr) != 2 || !allDigits(hStr) || !allDigits(mStr) {
+		return "", fmt.Errorf("%w: time_of_day must be HH:MM (00:00–23:59), got %q", ErrInvalid, raw)
+	}
+	h, err1 := strconv.Atoi(hStr)
+	m, err2 := strconv.Atoi(mStr)
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return "", fmt.Errorf("%w: time_of_day must be HH:MM (00:00–23:59), got %q", ErrInvalid, raw)
+	}
+	return fmt.Sprintf("%02d:%02d", h, m), nil
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func parseTimeOfDay(tod string) (hour, minute int) {
+	if tod == "" {
+		return 0, 0
+	}
+	hStr, mStr, ok := strings.Cut(tod, ":")
+	if !ok {
+		return 0, 0
+	}
+	h, _ := strconv.Atoi(hStr)
+	m, _ := strconv.Atoi(mStr)
+	return h, m
+}
+
+func effectiveTimeOfDay(tod string) string {
+	if tod == "" {
+		return "00:00"
+	}
+	return tod
+}
+
+// nextDue is the first scheduled boundary strictly after now (in now's
+// location) that falls on the cadence, weekday, and timeOfDay ("HH:MM", or
+// 00:00 when empty). Hourly, it is the next top of the hour.
+func nextDue(now time.Time, cadence, weekday, timeOfDay string) time.Time {
 	y, m, d := now.Date()
 	if cadence == CadenceHourly {
 		return time.Date(y, m, d, now.Hour()+1, 0, 0, 0, now.Location())
 	}
-	t := time.Date(y, m, d+1, 0, 0, 0, 0, now.Location())
+	hour, min := parseTimeOfDay(timeOfDay)
+	t := time.Date(y, m, d, hour, min, 0, 0, now.Location())
+	if !t.After(now) {
+		t = t.AddDate(0, 0, 1)
+	}
 	if cadence == CadenceWeekly {
 		for weekdays[t.Weekday()] != weekday {
 			t = t.AddDate(0, 0, 1)
@@ -105,7 +177,7 @@ func nextDue(now time.Time, cadence, weekday string) time.Time {
 	return t
 }
 
-const scheduleCols = `id, workspace_id, title, body, cadence, weekday, created_by, created_at, next_due_at`
+const scheduleCols = `id, workspace_id, title, body, cadence, weekday, COALESCE(time_of_day, ''), created_by, created_at, next_due_at`
 
 func scanSchedules(rows *sql.Rows) ([]Schedule, error) {
 	defer rows.Close()
@@ -113,7 +185,7 @@ func scanSchedules(rows *sql.Rows) ([]Schedule, error) {
 	for rows.Next() {
 		var sc Schedule
 		if err := rows.Scan(&sc.ID, &sc.WorkspaceID, &sc.Title, &sc.Body, &sc.Cadence, &sc.Weekday,
-			&sc.CreatedBy, &sc.CreatedAt, &sc.NextDueAt); err != nil {
+			&sc.TimeOfDay, &sc.CreatedBy, &sc.CreatedAt, &sc.NextDueAt); err != nil {
 			return nil, err
 		}
 		if sc.Cadence == CadenceOnDemand {
@@ -149,6 +221,10 @@ func (s *Store) ListSchedules(ctx context.Context, wsID string) ([]Schedule, err
 	return scanSchedules(rows)
 }
 
+func nullTimeOfDay(s string) sql.NullString {
+	return sql.NullString{String: s, Valid: s != ""}
+}
+
 // AddSchedule adds a routine or recurring task to the actor's workspace and
 // records schedule.added. Timed routines come due at the cadence's next
 // boundary; on-demand routines have NextDueAt 0 and never auto-fire.
@@ -161,18 +237,30 @@ func (s *Store) AddSchedule(ctx context.Context, actor *Participant, in Schedule
 	if err != nil {
 		return nil, nil, err
 	}
-	sc := &Schedule{WorkspaceID: actor.WorkspaceID, Title: title, Body: in.Body, Cadence: in.Cadence, Weekday: weekday, CreatedBy: actor.ID}
+	timeOfDay, err := checkTimeOfDay(in.Cadence, in.TimeOfDay)
+	if err != nil {
+		return nil, nil, err
+	}
+	sc := &Schedule{
+		WorkspaceID: actor.WorkspaceID,
+		Title:       title,
+		Body:        in.Body,
+		Cadence:     in.Cadence,
+		Weekday:     weekday,
+		TimeOfDay:   timeOfDay,
+		CreatedBy:   actor.ID,
+	}
 	evs, err := s.tx(ctx, func(t *tx, log *eventLog) error {
 		sc.CreatedAt = log.now
 		if sc.Cadence == CadenceOnDemand {
 			sc.NextDueAt = 0
 		} else {
-			sc.NextDueAt = nextDue(s.now(), sc.Cadence, sc.Weekday).UnixMilli()
+			sc.NextDueAt = nextDue(s.now().In(pacificLocation), sc.Cadence, sc.Weekday, sc.TimeOfDay).UnixMilli()
 		}
 		var err error
-		if sc.ID, err = t.insert(`INSERT INTO schedules (workspace_id, title, body, cadence, weekday, created_by, created_at, next_due_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, "id",
-			sc.WorkspaceID, sc.Title, sc.Body, sc.Cadence, sc.Weekday, sc.CreatedBy, sc.CreatedAt, dbNextDueAt(sc.Cadence, sc.NextDueAt)); err != nil {
+		if sc.ID, err = t.insert(`INSERT INTO schedules (workspace_id, title, body, cadence, weekday, time_of_day, created_by, created_at, next_due_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, "id",
+			sc.WorkspaceID, sc.Title, sc.Body, sc.Cadence, sc.Weekday, nullTimeOfDay(sc.TimeOfDay), sc.CreatedBy, sc.CreatedAt, dbNextDueAt(sc.Cadence, sc.NextDueAt)); err != nil {
 			return err
 		}
 		return log.add(actor.WorkspaceID, "schedule.added", actor.ID, sc)
@@ -199,29 +287,42 @@ func (s *Store) EditSchedule(ctx context.Context, actor *Participant, id int64, 
 		if p.Body != nil {
 			sc.Body = *p.Body
 		}
-		if p.Cadence != nil || p.Weekday != nil {
-			cadence, weekday := sc.Cadence, sc.Weekday
+		if p.Cadence != nil || p.Weekday != nil || p.TimeOfDay != nil {
+			cadence, weekday, timeOfDay := sc.Cadence, sc.Weekday, sc.TimeOfDay
 			if p.Cadence != nil {
 				cadence = *p.Cadence
 				if cadence != CadenceWeekly && p.Weekday == nil {
 					weekday = ""
 				}
+				if cadence != CadenceDaily && cadence != CadenceWeekly && p.TimeOfDay == nil {
+					timeOfDay = ""
+				}
 			}
 			if p.Weekday != nil {
 				weekday = *p.Weekday
 			}
+			if p.TimeOfDay != nil {
+				timeOfDay = *p.TimeOfDay
+			}
 			if weekday, err = checkCadence(cadence, weekday); err != nil {
 				return err
 			}
+			if timeOfDay, err = checkTimeOfDay(cadence, timeOfDay); err != nil {
+				return err
+			}
 			if cadence == CadenceOnDemand {
-				sc.Cadence, sc.Weekday, sc.NextDueAt = CadenceOnDemand, "", 0
-			} else if cadence != sc.Cadence || weekday != sc.Weekday {
-				sc.Cadence, sc.Weekday = cadence, weekday
-				sc.NextDueAt = nextDue(s.now(), cadence, weekday).UnixMilli()
+				sc.Cadence, sc.Weekday, sc.TimeOfDay, sc.NextDueAt = CadenceOnDemand, "", "", 0
+			} else {
+				timeChanged := effectiveTimeOfDay(timeOfDay) != effectiveTimeOfDay(sc.TimeOfDay)
+				cadenceChanged := cadence != sc.Cadence || weekday != sc.Weekday
+				sc.Cadence, sc.Weekday, sc.TimeOfDay = cadence, weekday, timeOfDay
+				if cadenceChanged || timeChanged {
+					sc.NextDueAt = nextDue(s.now().In(pacificLocation), cadence, weekday, timeOfDay).UnixMilli()
+				}
 			}
 		}
-		if _, err := t.Exec(`UPDATE schedules SET title = ?, body = ?, cadence = ?, weekday = ?, next_due_at = ? WHERE id = ?`,
-			sc.Title, sc.Body, sc.Cadence, sc.Weekday, dbNextDueAt(sc.Cadence, sc.NextDueAt), sc.ID); err != nil {
+		if _, err := t.Exec(`UPDATE schedules SET title = ?, body = ?, cadence = ?, weekday = ?, time_of_day = ?, next_due_at = ? WHERE id = ?`,
+			sc.Title, sc.Body, sc.Cadence, sc.Weekday, nullTimeOfDay(sc.TimeOfDay), dbNextDueAt(sc.Cadence, sc.NextDueAt), sc.ID); err != nil {
 			return err
 		}
 		return log.add(actor.WorkspaceID, "schedule.updated", actor.ID, sc)
@@ -256,7 +357,6 @@ func (s *Store) RemoveSchedule(ctx context.Context, actor *Participant, id int64
 // boundary after now (not after completion), so a long downtime is one run.
 // On-demand routines never fire automatically (#419).
 func (s *Store) MaterializeSchedules(ctx context.Context) ([]Event, error) {
-	loc := s.now().Location() // Like AddSchedule's, for the same midnights.
 	return s.tx(ctx, func(t *tx, log *eventLog) error {
 		rows, err := t.Query(`SELECT `+scheduleCols+` FROM schedules WHERE cadence != ? AND next_due_at <= ? ORDER BY next_due_at, id`, CadenceOnDemand, log.now)
 		if err != nil {
@@ -267,7 +367,7 @@ func (s *Store) MaterializeSchedules(ctx context.Context) ([]Event, error) {
 			return err
 		}
 		for i := range due {
-			if err := runSchedule(t, log, &due[i], loc); err != nil {
+			if err := runSchedule(t, log, &due[i], pacificLocation); err != nil {
 				return fmt.Errorf("schedule %d: %w", due[i].ID, err)
 			}
 		}
@@ -280,7 +380,7 @@ func runSchedule(t *tx, log *eventLog, sc *Schedule, loc *time.Location) error {
 	if sc.Cadence == CadenceOnDemand {
 		return nil
 	}
-	next := nextDue(time.UnixMilli(log.now).In(loc), sc.Cadence, sc.Weekday).UnixMilli()
+	next := nextDue(time.UnixMilli(log.now).In(loc), sc.Cadence, sc.Weekday, sc.TimeOfDay).UnixMilli()
 	// Advancing only from the due time we read makes overlapping sweeps (or
 	// several server instances) run it once.
 	res, err := t.Exec(`UPDATE schedules SET next_due_at = ? WHERE id = ? AND next_due_at = ?`, next, sc.ID, sc.NextDueAt)

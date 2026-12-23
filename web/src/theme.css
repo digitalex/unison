@@ -2110,6 +2110,7 @@ button.group-head:hover {
 
 .schedule-when {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-l);
 }
 
