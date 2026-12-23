@@ -182,6 +182,7 @@ Chat:
                                      recent messages, with threads (marks them
                                      read; up to 1000)
   chat show <message-id>             one message by id, with its details
+  chat thread <message-id>           a thread (root and all its replies)
   chat send <text> [--reply-to ID] [--item ID] [--action]
             [--details TEXT | --details-file PATH|-]
                                      details: supporting material shown folded
@@ -1926,13 +1927,15 @@ func (a *app) chat(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("%w: chat log | chat show <message-id> | chat send <text> | chat read [<message-id>] [--show] | chat react <message-id> <emoji> | chat delete <message-id>", errUsage)
+		return fmt.Errorf("%w: chat log | chat show <message-id> | chat thread <message-id> | chat send <text> | chat read [<message-id>] [--show] | chat react <message-id> <emoji> | chat delete <message-id>", errUsage)
 	}
 	switch args[0] {
 	case "log":
 		return a.chatLog(args[1:])
 	case "show":
 		return a.chatShow(args[1:])
+	case "thread":
+		return a.chatThread(args[1:])
 	case "send":
 		return a.chatSend(args[1:])
 	case "react":
@@ -2132,6 +2135,37 @@ func (a *app) chatShow(args []string) error {
 	}
 	a.full = true // One message: always with its details.
 	a.printMessage(people, m, "")
+	return nil
+}
+
+func (a *app) chatThread(args []string) error {
+	fs := flag.NewFlagSet("chat thread", flag.ContinueOnError)
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return fmt.Errorf("%w: chat thread <message-id>", errUsage)
+	}
+	id, err := parseID(pos[0])
+	if err != nil {
+		return err
+	}
+	var msgs []store.Message
+	if ok, err := a.call("GET", fmt.Sprintf("/messages/%d/thread", id), nil, &msgs, false); !ok {
+		return err
+	}
+	people, err := a.participants()
+	if err != nil {
+		return err
+	}
+	for i, m := range msgs {
+		indent := ""
+		if i > 0 && m.ParentID != nil {
+			indent = "    ↳ "
+		}
+		a.printMessage(people, m, indent)
+	}
 	return nil
 }
 
