@@ -16,6 +16,8 @@ type MessageDeleted struct {
 	ParentID    *int64       `json:"parent_id,omitempty"`
 	ItemID      *int64       `json:"item_id,omitempty"`
 	Item        *MessageItem `json:"item,omitempty"`
+	IdeaID      *int64       `json:"idea_id,omitempty"`
+	Idea        *MessageIdea `json:"idea,omitempty"`
 	CreatedAt   int64        `json:"created_at"`
 	Deleted     bool         `json:"deleted"`
 	Removed     bool         `json:"removed"`
@@ -29,6 +31,8 @@ func deletedEvent(m *Message, removed bool) MessageDeleted {
 		ParentID:    m.ParentID,
 		ItemID:      m.ItemID,
 		Item:        m.Item,
+		IdeaID:      m.IdeaID,
+		Idea:        m.Idea,
 		CreatedAt:   m.CreatedAt,
 		Deleted:     true,
 		Removed:     removed,

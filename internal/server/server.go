@@ -271,6 +271,7 @@ func (s *Server) routes() {
 	h("POST "+ws+"/messages", s.auth(s.postMessage))
 	h("GET "+ws+"/read", s.auth(s.getRead))
 	h("PUT "+ws+"/read", s.auth(s.markRead))
+	h("GET "+ws+"/topics", s.auth(s.listTopics))
 	h("GET "+ws+"/actions", s.auth(s.listActions))
 	h("GET "+ws+"/messages/{id}", s.getMessage)
 	h("DELETE "+ws+"/messages/{id}", s.auth(s.deleteMessage))
@@ -324,6 +325,7 @@ func (s *Server) routes() {
 	h("DELETE "+ws+"/ideas/{id}", s.auth(s.deleteIdea))
 	h("POST "+ws+"/ideas/{id}/promote", s.auth(s.promoteIdea))
 	h("GET "+ws+"/ideas/{id}/comments", s.listIdeaComments)
+	h("GET "+ws+"/ideas/{id}/messages", s.listIdeaMessages)
 	h("POST "+ws+"/ideas/{id}/comments", s.auth(s.addIdeaComment))
 	h("DELETE "+ws+"/ideas/{id}/comments/{cid}", s.auth(s.deleteIdeaComment))
 	h("GET "+ws+"/feedback", s.listFeedback)
@@ -713,26 +715,40 @@ func (s *Server) runSchedule(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, http.StatusOK, map[string]any{"item": it, "added": added}, evs, err)
 }
 
-// ---- Read marker (#124) ----
+// ---- Read marker (#124) & per-topic reads (#423) ----
 
 func (s *Server) getRead(w http.ResponseWriter, r *http.Request) {
-	upTo, err := s.store.ReadUpTo(r.Context(), actor(r))
-	s.respond(w, http.StatusOK, map[string]int64{"up_to": upTo}, nil, err)
+	state, err := s.store.GetReadState(r.Context(), actor(r))
+	s.respond(w, http.StatusOK, state, nil, err)
 }
 
 func (s *Server) markRead(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		UpTo int64 `json:"up_to"`
+		UpTo  int64  `json:"up_to"`
+		Topic string `json:"topic"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
 	p := actor(r)
+	if req.Topic != "" {
+		upTo, notified, err := s.store.MarkTopicRead(r.Context(), p, req.Topic, req.UpTo)
+		if err == nil && notified {
+			s.pushRead(p, upTo)
+		}
+		s.respond(w, http.StatusOK, map[string]any{"up_to": upTo, "topic": req.Topic}, nil, err)
+		return
+	}
 	upTo, notified, err := s.store.MarkRead(r.Context(), p, req.UpTo)
 	if err == nil && notified {
 		s.pushRead(p, upTo)
 	}
 	s.respond(w, http.StatusOK, map[string]int64{"up_to": upTo}, nil, err)
+}
+
+func (s *Server) listTopics(w http.ResponseWriter, r *http.Request) {
+	list, err := s.store.ListTopics(r.Context(), actor(r))
+	s.respond(w, http.StatusOK, list, nil, err)
 }
 
 // ---- Participants ----
@@ -853,12 +869,13 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		Details        string `json:"details"`
 		ParentID       *int64 `json:"parent_id"`
 		ItemID         *int64 `json:"item_id"`
+		IdeaID         *int64 `json:"idea_id"`
 		ActionRequired bool   `json:"action_required"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	m, evs, err := s.store.Post(r.Context(), actor(r), store.NewMessage{Body: req.Body, Details: req.Details, ParentID: req.ParentID, ItemID: req.ItemID, ActionRequired: req.ActionRequired})
+	m, evs, err := s.store.Post(r.Context(), actor(r), store.NewMessage{Body: req.Body, Details: req.Details, ParentID: req.ParentID, ItemID: req.ItemID, IdeaID: req.IdeaID, ActionRequired: req.ActionRequired})
 	if err == nil {
 		s.track(eventMessagePosted, participantActor(actor(r)))
 	}

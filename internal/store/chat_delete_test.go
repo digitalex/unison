@@ -132,3 +132,31 @@ func TestDeleteCommentEventOmitsBody(t *testing.T) {
 		}
 	}
 }
+
+func TestDeletedRootLeavesIdeaComments(t *testing.T) {
+	s, _, a, b := setup(t)
+	ctx := context.Background()
+	idea, _, _ := s.AddIdea(ctx, a, "Dark mode", "")
+	root, _, err := s.AddIdeaComment(ctx, a, idea.ID, "First thought")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddIdeaComment(ctx, b, idea.ID, "Agreed"); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := s.DeleteMessage(ctx, a, root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d MessageDeleted
+	if err := json.Unmarshal(evs[0].Data, &d); err != nil || d.IdeaID == nil || *d.IdeaID != idea.ID || strings.Contains(string(evs[0].Data), "First thought") {
+		t.Errorf("event = %s", evs[0].Data)
+	}
+	comments, err := s.ListIdeaComments(ctx, a.WorkspaceID, idea.ID)
+	if err != nil || len(comments) != 1 || comments[0].Body != "Agreed" {
+		t.Errorf("idea comments = %+v, %v; want only the reply", comments, err)
+	}
+	if _, err := s.DeleteIdeaComment(ctx, a, idea.ID, root.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("DeleteIdeaComment on a tombstone = %v, want ErrNotFound", err)
+	}
+}

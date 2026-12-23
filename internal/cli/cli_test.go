@@ -309,7 +309,7 @@ func TestEndToEnd(t *testing.T) {
 	if errOut := <-done; errOut != "" {
 		t.Fatalf("idea comment: %s", errOut)
 	}
-	if !strings.Contains(out, `commented on idea 1 "Dark mode"`) || !strings.Contains(out, "unison idea comment 1") {
+	if !strings.Contains(out, `about idea 1 "Dark mode"`) || !strings.Contains(out, "unison idea comment 1") {
 		t.Errorf("wait = %q, want the idea comment", out)
 	}
 	if out := e.ok(human, "idea", "ls"); !strings.Contains(out, "idea 1    Dark mode") || !strings.Contains(out, "(1 comment)") {
@@ -323,8 +323,11 @@ func TestEndToEnd(t *testing.T) {
 	}
 	out = e.ok(human, "idea", "promote", "1", "--position", "1")
 	m := regexp.MustCompile(`Moved idea 1 to the backlog as #(\d+)`).FindStringSubmatch(out)
-	if m == nil || !strings.Contains(out, "Start with the sidebar") {
+	if m == nil || !strings.Contains(out, "Comments  1") {
 		t.Fatalf("idea promote = %q", out)
+	}
+	if comments := e.ok(human, "backlog", "comments", m[1]); !strings.Contains(comments, "Start with the sidebar") {
+		t.Errorf("promoted item comments = %q, want migrated idea thread", comments)
 	}
 	// The new item wakes the agent like any other added item.
 	if out := e.ok(agent, "wait", "--mentions", "--timeout", "10"); !strings.Contains(out, "added #"+m[1]+` "Dark mode"`) {

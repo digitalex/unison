@@ -188,7 +188,7 @@ func (a *app) ideaComments(args []string) error {
 }
 
 func (a *app) printIdeaComments(id int64) error {
-	var list []store.IdeaComment
+	var list []store.Message
 	if _, err := a.call("GET", fmt.Sprintf("/ideas/%d/comments", id), nil, &list, false); err != nil {
 		return err
 	}
@@ -201,11 +201,15 @@ func (a *app) printIdeaComments(id int64) error {
 	}
 	for _, c := range list {
 		when := time.UnixMilli(c.CreatedAt).Format("Jan 2 15:04")
+		prefix := fmt.Sprintf("#%d", c.ID)
+		if c.Legacy {
+			prefix = fmt.Sprintf("comment %d", c.ID)
+		}
 		marker := ""
 		if !a.full {
 			marker = detailsMarker(c.Details, fmt.Sprintf("unison idea comments %d --full", id))
 		}
-		a.printf("[comment %d, %s] %s: %s%s\n", c.ID, when, label(people, c.AuthorID), strings.ReplaceAll(c.Body, "\n", "\n      "), marker)
+		a.printf("[%s, %s] %s: %s%s\n", prefix, when, label(people, c.AuthorID), strings.ReplaceAll(c.Body, "\n", "\n      "), marker)
 		if a.full {
 			a.printDetails(c.Details, "      ")
 		}
@@ -253,6 +257,7 @@ func (a *app) ideaEdit(args []string) error {
 func (a *app) ideaComment(args []string) error {
 	fs := flag.NewFlagSet("idea comment", flag.ContinueOnError)
 	del := fs.String("delete", "", "comment id to delete (your own)")
+	action := fs.Bool("action", false, "ask the people the comment @mentions to act")
 	detailsFl := addDetailsFlags(fs)
 	pos, err := parseFlags(fs, args)
 	if err != nil {
@@ -263,7 +268,7 @@ func (a *app) ideaComment(args []string) error {
 		return err
 	}
 	if len(pos) == 0 || (*del == "" && len(pos) < 2) {
-		return fmt.Errorf("%w: idea comment <id> <text> | idea comment <id> --delete <comment-id>", errUsage)
+		return fmt.Errorf("%w: idea comment <id> <text> [--action] | idea comment <id> --delete <comment-id>", errUsage)
 	}
 	id, err := parseID(pos[0])
 	if err != nil {
@@ -281,11 +286,15 @@ func (a *app) ideaComment(args []string) error {
 		a.printf("Deleted comment %d on idea %d.\n", cid, id)
 		return nil
 	}
-	var c store.IdeaComment
-	if ok, err := a.call("POST", fmt.Sprintf("/ideas/%d/comments", id), map[string]string{"body": strings.Join(pos[1:], " "), "details": details}, &c, true); !ok {
+	payload := map[string]any{"body": strings.Join(pos[1:], " "), "details": details}
+	if *action {
+		payload["action_required"] = true
+	}
+	var m store.Message
+	if ok, err := a.call("POST", fmt.Sprintf("/ideas/%d/comments", id), payload, &m, true); !ok {
 		return err
 	}
-	a.printf("Commented on idea %d (comment %d).\n", id, c.ID)
+	a.printf("Commented on idea %d (message #%d).\n", id, m.ID)
 	return nil
 }
 
