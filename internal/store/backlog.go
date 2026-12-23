@@ -935,7 +935,7 @@ func startItem(t *tx, it *Item, actorID, now int64) error {
 	case it.Status == StatusDone:
 		return fmt.Errorf("%w: item #%d is done", ErrConflict, it.DisplayNumber())
 	case it.Status == StatusPaused:
-		return fmt.Errorf("%w: item #%d is paused; resume it first", ErrConflict, it.DisplayNumber())
+		return fmt.Errorf("%w: item #%d is paused (no lease needed while paused; do not renew or resume unless asked)", ErrConflict, it.DisplayNumber())
 	case it.AssigneeID != nil && *it.AssigneeID != actorID:
 		if it.Status == StatusInProgress {
 			return fmt.Errorf("%w: item #%d is already in progress by participant %d", ErrConflict, it.DisplayNumber(), *it.AssigneeID)
